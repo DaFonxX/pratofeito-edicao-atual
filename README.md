@@ -12,7 +12,7 @@ Projeto acadêmico da turma 2ª A Informática.
 
 O PratoFeito roda na internet com o banco de dados no **Supabase** (Postgres na nuvem) e o servidor no **Render**. Qualquer pessoa abre o link no navegador ou no celular, e pode instalar como app (veja "Instalar como app" abaixo).
 
-Como publicar ou atualizar: [docs/PUBLICAR.md](docs/PUBLICAR.md).
+Como publicar ou atualizar: [docs/PUBLICAR.md](docs/PUBLICAR.md). Como colocar na Google Play: [docs/PLAYSTORE.md](docs/PLAYSTORE.md).
 
 ---
 

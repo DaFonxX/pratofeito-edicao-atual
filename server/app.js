@@ -21,6 +21,14 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
+function assetLinks() {
+  if (!config.androidPackage || !config.androidCertFingerprints.length) return [];
+  return [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: config.androidPackage, sha256_cert_fingerprints: config.androidCertFingerprints },
+  }];
+}
+
 export function createApp({ router, services, staticFiles }) {
   async function handleApi(req, res, url, requestId) {
     res.setHeader('Cache-Control', 'no-store');
@@ -167,6 +175,18 @@ export function createApp({ router, services, staticFiles }) {
     } catch {
       res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bad request');
+      return;
+    }
+
+    if (url.pathname === '/.well-known/assetlinks.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const body = JSON.stringify(assetLinks());
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'public, max-age=3600',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
 

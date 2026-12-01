@@ -59,6 +59,9 @@ export const config = Object.freeze({
   secret: loadSecret(),
   demo: flag(env.DEMO_MODE, !isProd),
   demoAdmin: flag(env.DEMO_ADMIN, !isProd),
+  androidPackage: /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(env.ANDROID_PACKAGE ?? '') ? env.ANDROID_PACKAGE : null,
+  androidCertFingerprints: String(env.ANDROID_CERT_SHA256 ?? '').split(/[\s,]+/)
+    .map((s) => s.trim().toUpperCase()).filter((s) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(s)),
   cookieSecure: flag(env.COOKIE_SECURE, isProd),
   trustProxy: flag(env.TRUST_PROXY, false),
   publicOrigin: (env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL) ? (env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL).replace(/\/$/, '') : null,
