@@ -346,7 +346,7 @@ export default {
     ORDER_ALREADY_REVIEWED: 'Você já avaliou este pedido.', INVALID_STATUS_TRANSITION: 'O pedido mudou de situação. Atualize a página.',
     INVALID_PICKUP_CODE: 'Código de retirada incorreto.', CSV_EMPTY: 'A planilha está vazia.', CSV_TOO_MANY_ROWS: 'A planilha pode ter até {max} linhas.',
     CSV_MISSING_COLUMNS: 'Faltam colunas na planilha: {columns}.', ADMIN_CANNOT_SELF_DELETE: 'Administradores não podem excluir a própria conta.',
-    CANNOT_CHANGE_SELF: 'Você não pode alterar a sua própria conta aqui.', CANNOT_CHANGE_ADMIN: 'Contas de administrador não podem ser suspensas.',
+    CANNOT_CHANGE_SELF: 'Você não pode alterar a sua própria conta aqui.', CANNOT_CHANGE_ADMIN: 'Contas de administrador não podem ser suspensas.', DEMO_ACCOUNT_LOCKED: 'Esta é uma conta de demonstração compartilhada: senha, exclusão e sessões não podem ser alteradas. Crie a sua própria conta para testar isso.',
   },
   validation: {
     required: 'Preencha este campo.', invalid: 'Valor inválido.', too_short: 'Muito curto.', too_long: 'Muito longo.',

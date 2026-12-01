@@ -17,7 +17,9 @@ import { createOrders } from './services/orders.js';
 import { createReports } from './services/reports.js';
 
 export async function createServer({ reset = config.args.has('--reset') } = {}) {
-  const db = openDatabase(config.dbFile, { reset });
+  const db = await openDatabase({
+    url: config.databaseUrl, dir: config.dbDir, reset, migrate: config.dbMigrate, ssl: config.dbSsl, poolSize: config.dbPoolSize,
+  });
   const audit = createAudit(db, config);
   const sessions = createSessions(db, config);
   const users = createUsers({ db, sessions, audit });
@@ -29,8 +31,12 @@ export async function createServer({ reset = config.args.has('--reset') } = {}) 
   if (config.demo) {
     const seeded = await seedDemo({ db, offersService: offers });
     if (seeded) log.info('Dados de demonstração criados.');
-    catchUpDemo({ db });
-    offers.refreshDemoOffers();
+    await catchUpDemo({ db });
+    await offers.refreshDemoOffers();
+    const demoAdmin = DEMO_ACCOUNTS.find((a) => a.role === 'admin');
+    if (await users.setDemoAdminEnabled(config.demoAdmin, demoAdmin.email, DEMO_PASSWORD)) {
+      log.info(config.demoAdmin ? 'Conta admin de demonstração reativada.' : 'Conta admin de demonstração desativada (produção).');
+    }
   }
   if (config.adminEmail && config.adminPassword && await users.ensureAdmin(config.adminEmail, config.adminPassword)) {
     log.info('Administrador inicial criado a partir de ADMIN_EMAIL.');
@@ -44,19 +50,19 @@ export async function createServer({ reset = config.args.has('--reset') } = {}) 
   server.keepAliveTimeout = 5_000;
   server.maxHeadersCount = 64;
 
-  const housekeeping = () => {
+  const housekeeping = async () => {
     try {
-      sessions.purgeExpired();
-      audit.purgeOld();
+      await sessions.purgeExpired();
+      await audit.purgeOld();
       if (config.demo) {
-        catchUpDemo({ db });
-        offers.refreshDemoOffers();
+        await catchUpDemo({ db });
+        await offers.refreshDemoOffers();
       }
     } catch (err) {
       log.warn('Falha na manutenção periódica', { error: err.message });
     }
   };
-  housekeeping();
+  await housekeeping();
   const timer = setInterval(housekeeping, 60 * 60 * 1000);
   timer.unref();
 
@@ -64,7 +70,7 @@ export async function createServer({ reset = config.args.has('--reset') } = {}) 
     server, services, version: staticFiles.version,
     close: () => new Promise((resolve) => {
       clearInterval(timer);
-      server.close(() => { db.close(); resolve(); });
+      server.close(() => { Promise.resolve(db.close()).finally(resolve); });
       server.closeAllConnections?.();
     }),
   };
@@ -89,7 +95,7 @@ function lanAddresses() {
 export async function main() {
   const app = await createServer();
   if (config.args.has('--no-listen')) {
-    log.info('Banco pronto em ' + config.dbFile);
+    log.info('Banco pronto: ' + (config.databaseUrl ? 'Postgres remoto (Supabase)' : config.dbDir));
     await app.close();
     return;
   }
@@ -115,7 +121,7 @@ export async function main() {
     }
     if (config.demo) {
       lines.push('', `  Contas de demonstração (senha: ${DEMO_PASSWORD})`);
-      for (const a of DEMO_ACCOUNTS) lines.push(`    ${a.role.padEnd(9)} ${a.email}`);
+      for (const a of DEMO_ACCOUNTS.filter((x) => config.demoAdmin || x.role !== 'admin')) lines.push(`    ${a.role.padEnd(9)} ${a.email}`);
     }
     lines.push('', '  Para encerrar: Ctrl+C', '');
     console.log(lines.join('\n'));

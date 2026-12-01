@@ -85,7 +85,7 @@ export function createApp({ router, services, staticFiles }) {
 
       const sessionToken = cookies[cookieNames.session];
       if (sessionToken) {
-        const resolved = services.sessions.resolve(sessionToken);
+        const resolved = await services.sessions.resolve(sessionToken);
         if (resolved) {
           ctx.user = resolved.user;
           ctx.sessionId = resolved.sessionId;

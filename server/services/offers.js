@@ -113,7 +113,7 @@ export function createOffers({ db, audit }) {
     if (Object.keys(fields).length) throw unprocessable('VALIDATION_ERROR', { fields });
   }
 
-  function listPublic(f) {
+  async function listPublic(f) {
     const today = localDate();
     const where = [AVAILABLE];
     const params = { today };
@@ -130,18 +130,18 @@ export function createOffers({ db, audit }) {
     if (f.tag) { where.push(`(',' || o.tags || ',') LIKE $tag`); params.tag = `%,${f.tag},%`; }
     if (f.store) { where.push('s.id = $store'); params.store = f.store; }
 
-    const counts = Object.fromEntries(db.all(
+    const counts = Object.fromEntries((await db.all(
       `SELECT o.category, COUNT(*) AS n FROM offers o JOIN stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id
         WHERE ${where.join(' AND ')} GROUP BY o.category`, params,
-    ).map((r) => [r.category, r.n]));
+    )).map((r) => [r.category, r.n]));
 
     if (f.category) { where.push('o.category = $category'); params.category = f.category; }
     const clause = where.join(' AND ');
-    const total = db.value(
+    const total = await db.value(
       `SELECT COUNT(*) FROM offers o JOIN stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id WHERE ${clause}`,
       params,
     );
-    const rows = db.all(
+    const rows = await db.all(
       `${RATINGS_CTE}
        SELECT o.*, s.name AS store_name, s.type AS store_type, s.neighborhood, s.city, s.emoji AS store_emoji,
               s.delivery, s.delivery_fee_cents, r.rating, r.rating_count
@@ -157,9 +157,9 @@ export function createOffers({ db, audit }) {
     return { items: rows.map(toPublicOffer), total, page: f.page, pageSize: f.pageSize, counts };
   }
 
-  function getPublic(id) {
+  async function getPublic(id) {
     const today = localDate();
-    const row = db.get(
+    const row = await db.get(
       `${RATINGS_CTE}
        SELECT o.*, s.name AS store_name, s.type AS store_type, s.neighborhood, s.city, s.emoji AS store_emoji,
               s.delivery, s.delivery_fee_cents, s.address AS store_address, s.opens_at, s.closes_at,
@@ -178,13 +178,13 @@ export function createOffers({ db, audit }) {
     offer.store.address = row.store_address;
     offer.store.opensAt = row.opens_at;
     offer.store.closesAt = row.closes_at;
-    const more = listPublic({ store: row.store_id, page: 1, pageSize: 7, sort: 'relevance' }).items
+    const more = (await listPublic({ store: row.store_id, page: 1, pageSize: 7, sort: 'relevance' })).items
       .filter((o) => o.id !== id).slice(0, 6);
     return { offer, more };
   }
 
-  function getPublicStore(id) {
-    const row = db.get(
+  async function getPublicStore(id) {
+    const row = await db.get(
       `${RATINGS_CTE}
        SELECT s.*, r.rating, r.rating_count FROM stores s JOIN users u ON u.id = s.owner_id
          LEFT JOIN r ON r.store_id = s.id
@@ -192,9 +192,9 @@ export function createOffers({ db, audit }) {
       { id },
     );
     if (!row) throw notFound('STORE_NOT_FOUND');
-    const offers = listPublic({ store: id, page: 1, pageSize: 60, sort: 'relevance' }).items;
-    const reviews = db.all(
-      `SELECT o.rating, o.review, o.completed_at, substr(u.name, 1, instr(u.name || ' ', ' ') - 1) AS first_name
+    const offers = (await listPublic({ store: id, page: 1, pageSize: 60, sort: 'relevance' })).items;
+    const reviews = await db.all(
+      `SELECT o.rating, o.review, o.completed_at, split_part(u.name, ' ', 1) AS first_name
          FROM orders o LEFT JOIN users u ON u.id = o.buyer_id
         WHERE o.store_id = $id AND o.rating IS NOT NULL AND o.review IS NOT NULL AND o.review <> ''
         ORDER BY o.completed_at DESC LIMIT 6`,
@@ -203,9 +203,9 @@ export function createOffers({ db, audit }) {
     return { store: toPublicStore(row), offers, reviews };
   }
 
-  function listStores() {
+  async function listStores() {
     const today = localDate();
-    return db.all(
+    return (await db.all(
       `${RATINGS_CTE}
        SELECT s.*, r.rating, r.rating_count,
               (SELECT COUNT(*) FROM offers o WHERE o.store_id = s.id AND o.status = 'active'
@@ -215,19 +215,19 @@ export function createOffers({ db, audit }) {
         WHERE s.status = 'active' AND u.status = 'active'
         ORDER BY active_offers DESC, s.name`,
       { today },
-    ).map((row) => ({ ...toPublicStore(row), activeOffers: row.active_offers }));
+    )).map((row) => ({ ...toPublicStore(row), activeOffers: row.active_offers }));
   }
 
-  const storeOf = (ownerId) => {
-    const store = db.get(`SELECT * FROM stores WHERE owner_id = $ownerId`, { ownerId });
+  const storeOf = async (ownerId) => {
+    const store = await db.get(`SELECT * FROM stores WHERE owner_id = $ownerId`, { ownerId });
     if (!store) throw notFound('STORE_NOT_FOUND');
     return store;
   };
 
-  function listForStore(storeId, { status = null } = {}) {
-    const rows = db.all(
+  async function listForStore(storeId, { status = null } = {}) {
+    const rows = await db.all(
       `SELECT o.*,
-              (SELECT IFNULL(SUM(i.quantity), 0) FROM order_items i JOIN orders od ON od.id = i.order_id
+              (SELECT COALESCE(SUM(i.quantity), 0) FROM order_items i JOIN orders od ON od.id = i.order_id
                 WHERE i.offer_id = o.id AND od.status <> 'cancelled') AS sold
          FROM offers o
         WHERE o.store_id = $storeId AND o.status <> 'archived' ${status ? 'AND o.status = $status' : ''}
@@ -238,18 +238,18 @@ export function createOffers({ db, audit }) {
     return rows.map((row) => ({ ...toPublicOffer(row), sold: row.sold, expired: row.expires_on < today }));
   }
 
-  function getForStore(storeId, offerId) {
-    const row = db.get(`SELECT * FROM offers WHERE id = $id AND store_id = $storeId AND status <> 'archived'`, { id: offerId, storeId });
+  async function getForStore(storeId, offerId) {
+    const row = await db.get(`SELECT * FROM offers WHERE id = $id AND store_id = $storeId AND status <> 'archived'`, { id: offerId, storeId });
     if (!row) throw notFound('OFFER_NOT_FOUND');
     return toPublicOffer(row);
   }
 
-  function create(store, data, { userId, ip }) {
+  async function create(store, data, { userId, ip }) {
     checkBusinessRules(data);
     const now = nowIso();
     const id = newId();
     const offer = { ...data, emoji: data.emoji ?? CATEGORY_EMOJI[data.category], weightGrams: data.weightGrams ?? DEFAULT_WEIGHT[data.category] };
-    db.run(
+    await db.run(
       `INSERT INTO offers (id, store_id, title, description, category, emoji, unit, weight_grams, original_price_cents,
                            price_cents, quantity, max_per_order, expires_on, pickup_start, pickup_end, tags, status,
                            search, created_at, updated_at)
@@ -267,8 +267,8 @@ export function createOffers({ db, audit }) {
     return getForStore(store.id, id);
   }
 
-  function update(store, offerId, changes, { userId, ip }) {
-    const current = getForStore(store.id, offerId);
+  async function update(store, offerId, changes, { userId, ip }) {
+    const current = await getForStore(store.id, offerId);
     const merged = { ...current, ...changes };
     if (changes.status !== undefined && !['active', 'paused'].includes(changes.status)) {
       throw unprocessable('VALIDATION_ERROR', { fields: { status: 'invalid' } });
@@ -278,7 +278,7 @@ export function createOffers({ db, audit }) {
     if (changes.status === 'active' && merged.expiresOn < localDate()) {
       throw unprocessable('VALIDATION_ERROR', { fields: { expiresOn: 'date_in_past' } });
     }
-    db.run(
+    await db.run(
       `UPDATE offers SET title = $title, description = $description, category = $category, emoji = $emoji, unit = $unit,
               weight_grams = $weight, original_price_cents = $original, price_cents = $price, quantity = $quantity,
               max_per_order = $maxPerOrder, expires_on = $expiresOn, pickup_start = $pickupStart,
@@ -297,13 +297,13 @@ export function createOffers({ db, audit }) {
     return getForStore(store.id, offerId);
   }
 
-  function remove(store, offerId, { userId, ip }) {
-    getForStore(store.id, offerId);
-    const used = db.value(`SELECT COUNT(*) FROM order_items WHERE offer_id = $id`, { id: offerId });
+  async function remove(store, offerId, { userId, ip }) {
+    await getForStore(store.id, offerId);
+    const used = await db.value(`SELECT COUNT(*) FROM order_items WHERE offer_id = $id`, { id: offerId });
     if (used > 0) {
-      db.run(`UPDATE offers SET status = 'archived', updated_at = $now WHERE id = $id`, { id: offerId, now: nowIso() });
+      await db.run(`UPDATE offers SET status = 'archived', updated_at = $now WHERE id = $id`, { id: offerId, now: nowIso() });
     } else {
-      db.run(`DELETE FROM offers WHERE id = $id AND store_id = $storeId`, { id: offerId, storeId: store.id });
+      await db.run(`DELETE FROM offers WHERE id = $id AND store_id = $storeId`, { id: offerId, storeId: store.id });
     }
     audit.record('offer.deleted', { userId, ip, details: { offer: offerId, archived: used > 0 } });
     return { archived: used > 0 };
@@ -312,9 +312,9 @@ export function createOffers({ db, audit }) {
   const CSV_HEADERS = ['title', 'description', 'category', 'emoji', 'unit', 'weight_grams', 'original_price',
     'price', 'quantity', 'max_per_order', 'expires_on', 'pickup_start', 'pickup_end', 'tags', 'status'];
 
-  function exportCsv(storeId, { delimiter = ';' } = {}) {
+  async function exportCsv(storeId, { delimiter = ';' } = {}) {
     const price = (cents) => (delimiter === ';' ? (cents / 100).toFixed(2).replace('.', ',') : (cents / 100).toFixed(2));
-    const rows = listForStore(storeId).map((o) => [
+    const rows = (await listForStore(storeId)).map((o) => [
       o.title, o.description, o.category, o.emoji, o.unit, o.weightGrams,
       price(o.originalPriceCents), price(o.priceCents), o.quantity, o.maxPerOrder,
       o.expiresOn, o.pickupStart, o.pickupEnd, o.tags.join('|'), o.status,
@@ -322,7 +322,7 @@ export function createOffers({ db, audit }) {
     return toCsv(CSV_HEADERS, rows, { delimiter });
   }
 
-  function importCsv(store, text, { userId, ip }) {
+  async function importCsv(store, text, { userId, ip }) {
     const rows = parseCsv(text, { maxRows: 200 });
     if (rows.length < 2) throw unprocessable('CSV_EMPTY');
     if (rows.length > 201) throw unprocessable('CSV_TOO_MANY_ROWS', { max: 200 });
@@ -361,15 +361,15 @@ export function createOffers({ db, audit }) {
       }
     });
     if (errors.length) return { created: 0, errors };
-    db.transaction(() => {
-      for (const data of valid) create(store, data, { userId, ip });
+    await db.transaction(async () => {
+      for (const data of valid) await create(store, data, { userId, ip });
     });
     audit.record('offer.imported', { userId, ip, details: { count: valid.length } });
     return { created: valid.length, errors: [] };
   }
 
-  function updateStore(ownerId, changes, { userId, ip }) {
-    const store = storeOf(ownerId);
+  async function updateStore(ownerId, changes, { userId, ip }) {
+    const store = await storeOf(ownerId);
     const map = {
       name: 'name', description: 'description', phone: 'phone', address: 'address', neighborhood: 'neighborhood',
       city: 'city', emoji: 'emoji', opensAt: 'opens_at', closesAt: 'closes_at', delivery: 'delivery',
@@ -379,31 +379,31 @@ export function createOffers({ db, audit }) {
     if (keys.length) {
       const params = { id: store.id, now: nowIso() };
       for (const k of keys) params[k] = k === 'delivery' ? (changes[k] ? 1 : 0) : changes[k];
-      db.run(`UPDATE stores SET ${keys.map((k) => `${map[k]} = $${k}`).join(', ')}, updated_at = $now WHERE id = $id`, params);
+      await db.run(`UPDATE stores SET ${keys.map((k) => `${map[k]} = $${k}`).join(', ')}, updated_at = $now WHERE id = $id`, params);
       if ('name' in changes || 'neighborhood' in changes) {
-        const fresh = storeOf(ownerId);
-        for (const o of db.all(`SELECT id, title, description, category FROM offers WHERE store_id = $id`, { id: store.id })) {
-          db.run(`UPDATE offers SET search = $search WHERE id = $id`, { id: o.id, search: searchTextFor(o, fresh) });
+        const fresh = await storeOf(ownerId);
+        for (const o of await db.all(`SELECT id, title, description, category FROM offers WHERE store_id = $id`, { id: store.id })) {
+          await db.run(`UPDATE offers SET search = $search WHERE id = $id`, { id: o.id, search: searchTextFor(o, fresh) });
         }
       }
       audit.record('store.updated', { userId, ip, details: { fields: keys } });
     }
-    return toPublicStore(storeOf(ownerId));
+    return toPublicStore(await storeOf(ownerId));
   }
 
-  function refreshDemoOffers() {
+  async function refreshDemoOffers() {
     const today = localDate();
-    const stale = db.all(
+    const stale = await db.all(
       `SELECT o.id, o.max_per_order FROM offers o JOIN stores s ON s.id = o.store_id
         WHERE s.is_demo = 1 AND o.status = 'active' AND (o.expires_on < $today OR o.quantity = 0)`,
       { today },
     );
-    stale.forEach((o, i) => {
-      db.run(
+    for (const [i, o] of stale.entries()) {
+      await db.run(
         `UPDATE offers SET expires_on = $expires, quantity = $quantity, updated_at = $now WHERE id = $id`,
         { id: o.id, expires: addDays(today, i % 4), quantity: 4 + ((i * 7) % 15), now: nowIso() },
       );
-    });
+    }
     return stale.length;
   }
 

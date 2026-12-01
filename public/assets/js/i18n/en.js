@@ -346,7 +346,7 @@ export default {
     ORDER_ALREADY_REVIEWED: 'You already reviewed this order.', INVALID_STATUS_TRANSITION: 'The order status changed. Refresh the page.',
     INVALID_PICKUP_CODE: 'Wrong pickup code.', CSV_EMPTY: 'The spreadsheet is empty.', CSV_TOO_MANY_ROWS: 'The spreadsheet can have up to {max} rows.',
     CSV_MISSING_COLUMNS: 'Missing columns in the spreadsheet: {columns}.', ADMIN_CANNOT_SELF_DELETE: 'Administrators can’t delete their own account.',
-    CANNOT_CHANGE_SELF: 'You can’t change your own account here.', CANNOT_CHANGE_ADMIN: 'Administrator accounts can’t be suspended.',
+    CANNOT_CHANGE_SELF: 'You can’t change your own account here.', CANNOT_CHANGE_ADMIN: 'Administrator accounts can’t be suspended.', DEMO_ACCOUNT_LOCKED: 'This is a shared demo account: its password, deletion and sessions can’t be changed. Create your own account to try this.',
   },
   validation: {
     required: 'Fill in this field.', invalid: 'Invalid value.', too_short: 'Too short.', too_long: 'Too long.',

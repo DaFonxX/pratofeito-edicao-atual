@@ -1,6 +1,6 @@
 import { config } from './config.js';
 import { Router } from './http/router.js';
-import { unprocessable } from './http/errors.js';
+import { forbidden, unprocessable } from './http/errors.js';
 import {
   CATEGORIES, FULFILLMENT, LOCALES, OFFER_EMOJIS, ORDER_STATUSES, PAYMENT_METHODS, STORE_EMOJIS, STORE_TYPES, TAGS, UNITS,
 } from './lib/catalog.js';
@@ -32,13 +32,13 @@ export function buildRouter(services, { version }) {
   const r = new Router();
   const started = Date.now();
 
-  r.get('/api/health', () => {
+  r.get('/api/health', async () => {
     let database = 'ok';
-    try { db.value('SELECT 1'); } catch { database = 'error'; }
+    try { await db.value('SELECT 1'); } catch { database = 'error'; }
     return { status: database === 'ok' ? 'ok' : 'degraded', version, uptimeSeconds: Math.round((Date.now() - started) / 1000), database };
   });
 
-  r.get('/api/session', (ctx) => ({
+  r.get('/api/session', async (ctx) => ({
     user: toPublicUser(ctx.user),
     csrfToken: ctx.csrfToken(),
     version,
@@ -56,11 +56,14 @@ export function buildRouter(services, { version }) {
     timezone: config.timezone,
     today: localDate(),
     demo: config.demo
-      ? { accounts: DEMO_ACCOUNTS.map(({ role, email }) => ({ role, email })), password: DEMO_PASSWORD }
+      ? {
+        accounts: DEMO_ACCOUNTS.filter((a) => config.demoAdmin || a.role !== 'admin').map(({ role, email }) => ({ role, email })),
+        password: DEMO_PASSWORD,
+      }
       : null,
   }));
 
-  r.get('/api/offers', (ctx) => {
+  r.get('/api/offers', async (ctx) => {
     const q = ctx.query;
     const size = Number.parseInt(q.get('pageSize') ?? '24', 10);
     return offers.listPublic({
@@ -77,9 +80,9 @@ export function buildRouter(services, { version }) {
     });
   });
 
-  r.get('/api/offers/:id', (ctx) => offers.getPublic(ctx.params.id));
+  r.get('/api/offers/:id', async (ctx) => offers.getPublic(ctx.params.id));
   r.get('/api/stores', () => offers.listStores());
-  r.get('/api/stores/:id', (ctx) => offers.getPublicStore(ctx.params.id));
+  r.get('/api/stores/:id', async (ctx) => offers.getPublicStore(ctx.params.id));
   r.get('/api/impact', () => reports.publicImpact());
 
   const registerSchema = {
@@ -116,15 +119,15 @@ export function buildRouter(services, { version }) {
 
   r.post('/api/auth/login', async (ctx) => {
     const input = validate(ctx.body, { email: v.email(), password: v.password() });
-    if (ctx.sessionId) sessions.destroy(ctx.sessionId);
+    if (ctx.sessionId) await sessions.destroy(ctx.sessionId);
     const { user, session } = await users.login(input, { ip: ctx.ipAnon, userAgent: ctx.req.headers['user-agent'] });
     ctx.startSession(session);
     return { user, csrfToken: ctx.csrfToken() };
   }, { rate: 'auth' });
 
-  r.post('/api/auth/logout', (ctx) => {
+  r.post('/api/auth/logout', async (ctx) => {
     if (ctx.sessionId) {
-      sessions.destroy(ctx.sessionId);
+      await sessions.destroy(ctx.sessionId);
       audit.record('auth.logout', { userId: ctx.user?.id, ip: ctx.ipAnon });
     }
     ctx.endSession();
@@ -140,29 +143,31 @@ export function buildRouter(services, { version }) {
     locale: v.enum(LOCALES),
   };
 
-  r.get('/api/account', (ctx) => ({
+  r.get('/api/account', async (ctx) => ({
     user: toPublicUser(ctx.user),
-    sessions: sessions.listForUser(ctx.user.id).map((s) => ({
+    sessions: (await sessions.listForUser(ctx.user.id)).map((s) => ({
       current: s.id === ctx.sessionId, createdAt: s.created_at, lastSeenAt: s.last_seen_at, userAgent: s.user_agent,
     })),
-    freeAllowance: ctx.user.role === 'buyer' ? orders.freeAllowance(ctx.user.id) : null,
+    freeAllowance: ctx.user.role === 'buyer' ? await orders.freeAllowance(ctx.user.id) : null,
   }), { auth: true });
 
-  r.patch('/api/account', (ctx) => users.updateProfile(ctx.user.id, validatePartial(ctx.body, profileSchema)), { auth: true });
+  r.patch('/api/account', async (ctx) => users.updateProfile(ctx.user.id, validatePartial(ctx.body, profileSchema),
+    { isDemo: !!ctx.user.is_demo }), { auth: true });
 
   r.post('/api/account/password', async (ctx) => {
     const input = validate(ctx.body, { currentPassword: v.password(), newPassword: v.password() });
     return users.changePassword(ctx.user.id, input, { ip: ctx.ipAnon, sessionId: ctx.sessionId });
   }, { auth: true, rate: 'auth' });
 
-  r.post('/api/account/sessions/revoke-others', (ctx) => {
-    const closed = sessions.destroyAll(ctx.user.id, ctx.sessionId);
+  r.post('/api/account/sessions/revoke-others', async (ctx) => {
+    if (ctx.user.is_demo) throw forbidden('DEMO_ACCOUNT_LOCKED');
+    const closed = await sessions.destroyAll(ctx.user.id, ctx.sessionId);
     audit.record('account.sessions_revoked', { userId: ctx.user.id, ip: ctx.ipAnon, details: { closed } });
     return { closed };
   }, { auth: true });
 
-  r.get('/api/account/export', (ctx) => {
-    const data = users.exportData(ctx.user.id);
+  r.get('/api/account/export', async (ctx) => {
+    const data = await users.exportData(ctx.user.id);
     ctx.download(JSON.stringify(data, null, 2), `pratofeito-meus-dados-${localDate()}.json`, 'application/json; charset=utf-8');
   }, { auth: true });
 
@@ -185,21 +190,21 @@ export function buildRouter(services, { version }) {
     notes: v.string({ min: 0, max: 200, optional: true, multiline: true }),
   };
 
-  r.post('/api/orders', (ctx) => {
+  r.post('/api/orders', async (ctx) => {
     const input = validate(ctx.body, orderSchema);
     ctx.status = 201;
     return orders.create(ctx.user, input, { ip: ctx.ipAnon });
   }, { auth: 'buyer', rate: 'orders' });
 
-  r.get('/api/orders', (ctx) => orders.listForBuyer(ctx.user.id), { auth: 'buyer' });
-  r.get('/api/orders/:id', (ctx) => orders.getForBuyer(ctx.user.id, ctx.params.id), { auth: 'buyer' });
+  r.get('/api/orders', async (ctx) => orders.listForBuyer(ctx.user.id), { auth: 'buyer' });
+  r.get('/api/orders/:id', async (ctx) => orders.getForBuyer(ctx.user.id, ctx.params.id), { auth: 'buyer' });
 
-  r.post('/api/orders/:id/cancel', (ctx) => {
+  r.post('/api/orders/:id/cancel', async (ctx) => {
     const { reason } = validate(ctx.body, { reason: v.string({ min: 0, max: 200, optional: true }) });
     return orders.cancelByBuyer(ctx.user.id, ctx.params.id, reason, { ip: ctx.ipAnon });
   }, { auth: 'buyer' });
 
-  r.post('/api/orders/:id/review', (ctx) => {
+  r.post('/api/orders/:id/review', async (ctx) => {
     const input = validate(ctx.body, {
       rating: v.int({ min: 1, max: 5 }),
       review: v.string({ min: 0, max: 280, optional: true, multiline: true }),
@@ -207,7 +212,7 @@ export function buildRouter(services, { version }) {
     return orders.review(ctx.user.id, ctx.params.id, input, { ip: ctx.ipAnon });
   }, { auth: 'buyer' });
 
-  r.get('/api/me/impact', (ctx) => reports.buyerReport(ctx.user.id), { auth: 'buyer' });
+  r.get('/api/me/impact', async (ctx) => reports.buyerReport(ctx.user.id), { auth: 'buyer' });
 
   const supplier = { auth: 'supplier' };
   const storeSchema = {
@@ -225,97 +230,97 @@ export function buildRouter(services, { version }) {
     status: v.enum(['active', 'paused']),
   };
 
-  r.get('/api/supplier/summary', (ctx) => {
-    const store = offers.storeOf(ctx.user.id);
-    return { store: { id: store.id, name: store.name, status: store.status, emoji: store.emoji }, ...orders.storeSummary(store.id) };
+  r.get('/api/supplier/summary', async (ctx) => {
+    const store = await offers.storeOf(ctx.user.id);
+    return { store: { id: store.id, name: store.name, status: store.status, emoji: store.emoji }, ...(await orders.storeSummary(store.id)) };
   }, supplier);
 
-  r.get('/api/supplier/store', (ctx) => mapOwnStore(offers.storeOf(ctx.user.id)), supplier);
+  r.get('/api/supplier/store', async (ctx) => mapOwnStore((await offers.storeOf(ctx.user.id))), supplier);
 
-  r.patch('/api/supplier/store', (ctx) => offers.updateStore(ctx.user.id, validatePartial(ctx.body, storeSchema),
+  r.patch('/api/supplier/store', async (ctx) => offers.updateStore(ctx.user.id, validatePartial(ctx.body, storeSchema),
     { userId: ctx.user.id, ip: ctx.ipAnon }), supplier);
 
-  r.get('/api/supplier/offers', (ctx) => offers.listForStore(offers.storeOf(ctx.user.id).id), supplier);
+  r.get('/api/supplier/offers', async (ctx) => offers.listForStore((await offers.storeOf(ctx.user.id)).id), supplier);
 
-  r.post('/api/supplier/offers', (ctx) => {
-    const store = offers.storeOf(ctx.user.id);
+  r.post('/api/supplier/offers', async (ctx) => {
+    const store = await offers.storeOf(ctx.user.id);
     ctx.status = 201;
     return offers.create(store, validate(ctx.body, offerSchema), { userId: ctx.user.id, ip: ctx.ipAnon });
   }, supplier);
 
-  r.get('/api/supplier/offers.csv', (ctx) => {
-    const store = offers.storeOf(ctx.user.id);
+  r.get('/api/supplier/offers.csv', async (ctx) => {
+    const store = await offers.storeOf(ctx.user.id);
     const delimiter = ctx.query.get('lang') === 'en' ? ',' : ';';
-    ctx.download(offers.exportCsv(store.id, { delimiter }), `pratofeito-ofertas-${localDate()}.csv`, 'text/csv; charset=utf-8');
+    ctx.download(await offers.exportCsv(store.id, { delimiter }), `pratofeito-ofertas-${localDate()}.csv`, 'text/csv; charset=utf-8');
   }, supplier);
 
-  r.post('/api/supplier/offers/import', (ctx) => {
+  r.post('/api/supplier/offers/import', async (ctx) => {
     const { csv } = validate(ctx.body, { csv: v.string({ min: 10, max: 200_000, multiline: true }) });
-    return offers.importCsv(offers.storeOf(ctx.user.id), csv, { userId: ctx.user.id, ip: ctx.ipAnon });
+    return offers.importCsv((await offers.storeOf(ctx.user.id)), csv, { userId: ctx.user.id, ip: ctx.ipAnon });
   }, { ...supplier, bodyLimit: 256 * 1024 });
 
-  r.get('/api/supplier/offers/:id', (ctx) => offers.getForStore(offers.storeOf(ctx.user.id).id, ctx.params.id), supplier);
+  r.get('/api/supplier/offers/:id', async (ctx) => offers.getForStore((await offers.storeOf(ctx.user.id)).id, ctx.params.id), supplier);
 
-  r.patch('/api/supplier/offers/:id', (ctx) => {
+  r.patch('/api/supplier/offers/:id', async (ctx) => {
     const changes = validatePartial(ctx.body, { ...offerSchema, status: v.enum(['active', 'paused']) });
-    return offers.update(offers.storeOf(ctx.user.id), ctx.params.id, changes, { userId: ctx.user.id, ip: ctx.ipAnon });
+    return offers.update((await offers.storeOf(ctx.user.id)), ctx.params.id, changes, { userId: ctx.user.id, ip: ctx.ipAnon });
   }, supplier);
 
-  r.delete('/api/supplier/offers/:id', (ctx) => offers.remove(offers.storeOf(ctx.user.id), ctx.params.id,
+  r.delete('/api/supplier/offers/:id', async (ctx) => offers.remove((await offers.storeOf(ctx.user.id)), ctx.params.id,
     { userId: ctx.user.id, ip: ctx.ipAnon }), supplier);
 
-  r.get('/api/supplier/orders', (ctx) => orders.listForStore(offers.storeOf(ctx.user.id).id, {
+  r.get('/api/supplier/orders', async (ctx) => orders.listForStore((await offers.storeOf(ctx.user.id)).id, {
     scope: ctx.query.get('scope') === 'history' ? 'history' : 'active',
     page: pageOf(ctx.query),
   }), supplier);
 
-  r.post('/api/supplier/orders/:id/status', (ctx) => {
+  r.post('/api/supplier/orders/:id/status', async (ctx) => {
     const input = validate(ctx.body, {
       status: v.enum(ORDER_STATUSES.filter((s) => s !== 'pending')),
       pickupCode: v.string({ min: 4, max: 4, pattern: /^\d{4}$/, optional: true }),
       reason: v.string({ min: 0, max: 200, optional: true }),
     });
-    return orders.updateStatusByStore(offers.storeOf(ctx.user.id).id, ctx.params.id, input, { userId: ctx.user.id, ip: ctx.ipAnon });
+    return orders.updateStatusByStore((await offers.storeOf(ctx.user.id)).id, ctx.params.id, input, { userId: ctx.user.id, ip: ctx.ipAnon });
   }, supplier);
 
-  r.get('/api/supplier/reports', (ctx) => {
+  r.get('/api/supplier/reports', async (ctx) => {
     const { from, to } = rangeOf(ctx.query);
-    return reports.storeReport(offers.storeOf(ctx.user.id).id, from, to);
+    return reports.storeReport((await offers.storeOf(ctx.user.id)).id, from, to);
   }, supplier);
 
-  r.get('/api/supplier/reports/orders.csv', (ctx) => {
+  r.get('/api/supplier/reports/orders.csv', async (ctx) => {
     const { from, to } = rangeOf(ctx.query);
     const locale = pick(ctx.query.get('lang'), LOCALES, 'pt-BR');
-    const csv = reports.ordersCsv({ storeId: offers.storeOf(ctx.user.id).id, from, to, locale });
+    const csv = await reports.ordersCsv({ storeId: (await offers.storeOf(ctx.user.id)).id, from, to, locale });
     ctx.download(csv, `pratofeito-pedidos-${from}_${to}.csv`, 'text/csv; charset=utf-8');
   }, supplier);
 
   const admin = { auth: 'admin' };
 
-  r.get('/api/admin/reports', (ctx) => {
+  r.get('/api/admin/reports', async (ctx) => {
     const { from, to } = rangeOf(ctx.query);
     return reports.adminReport(from, to);
   }, admin);
 
-  r.get('/api/admin/reports/orders.csv', (ctx) => {
+  r.get('/api/admin/reports/orders.csv', async (ctx) => {
     const { from, to } = rangeOf(ctx.query);
     const locale = pick(ctx.query.get('lang'), LOCALES, 'pt-BR');
-    ctx.download(reports.ordersCsv({ from, to, locale }), `pratofeito-plataforma-${from}_${to}.csv`, 'text/csv; charset=utf-8');
+    ctx.download(await reports.ordersCsv({ from, to, locale }), `pratofeito-plataforma-${from}_${to}.csv`, 'text/csv; charset=utf-8');
   }, admin);
 
-  r.get('/api/admin/users', (ctx) => users.listUsers({
+  r.get('/api/admin/users', async (ctx) => users.listUsers({
     q: (ctx.query.get('q') ?? '').slice(0, 60).trim(),
     role: pick(ctx.query.get('role'), ['buyer', 'supplier', 'admin']),
     status: pick(ctx.query.get('status'), ['active', 'suspended']),
     page: pageOf(ctx.query, 1000),
   }), admin);
 
-  r.patch('/api/admin/users/:id', (ctx) => {
+  r.patch('/api/admin/users/:id', async (ctx) => {
     const { status } = validate(ctx.body, { status: v.enum(['active', 'suspended']) });
     return users.setUserStatus(ctx.user.id, ctx.params.id, status, { ip: ctx.ipAnon });
   }, admin);
 
-  r.get('/api/admin/audit', (ctx) => audit.list({
+  r.get('/api/admin/audit', async (ctx) => audit.list({
     event: /^[a-z_.]{3,40}$/.test(ctx.query.get('event') ?? '') ? ctx.query.get('event') : null,
     page: pageOf(ctx.query, 1000),
   }), admin);

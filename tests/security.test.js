@@ -183,3 +183,22 @@ test('administrador suspende conta e a sessão da pessoa cai na hora', async () 
   assert.equal(r.status, 200);
   assert.equal((await victim.get('/api/account')).status, 401);
 });
+
+test('contas de demonstração compartilhadas não podem ser sequestradas', async () => {
+  const demo = srv.client();
+  await demo.login('cliente@demo.com');
+  const pw = await demo.post('/api/account/password', { currentPassword: 'Prato#2026', newPassword: 'outra-senha-bem-forte-9' });
+  assert.equal(pw.status, 403);
+  assert.equal(pw.error.code, 'DEMO_ACCOUNT_LOCKED');
+  const del = await demo.post('/api/account/delete', { password: 'Prato#2026' });
+  assert.equal(del.status, 403);
+  const revoke = await demo.post('/api/account/sessions/revoke-others', {});
+  assert.equal(revoke.status, 403);
+  const rename = await demo.patch('/api/account', { name: 'Nome Trocado', locale: 'en' });
+  assert.equal(rename.status, 200);
+  assert.equal(rename.data.name, 'Ana Souza');
+  assert.equal(rename.data.locale, 'en');
+  await demo.patch('/api/account', { locale: 'pt-BR' });
+  const again = srv.client();
+  await again.login('cliente@demo.com');
+});

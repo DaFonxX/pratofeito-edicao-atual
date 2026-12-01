@@ -70,13 +70,13 @@ const ORDER_SELECT = `
     LEFT JOIN users u ON u.id = o.buyer_id`;
 
 export function createOrders({ db, audit, config }) {
-  const itemsOf = (orderIds) => {
+  const itemsOf = async (orderIds) => {
     if (!orderIds.length) return new Map();
     const map = new Map(orderIds.map((id) => [id, []]));
     for (let i = 0; i < orderIds.length; i += 200) {
       const chunk = orderIds.slice(i, i + 200);
       const params = Object.fromEntries(chunk.map((id, j) => [`i${j}`, id]));
-      const rows = db.all(
+      const rows = await db.all(
         `SELECT * FROM order_items WHERE order_id IN (${chunk.map((_, j) => `$i${j}`).join(', ')}) ORDER BY id`,
         params,
       );
@@ -87,18 +87,19 @@ export function createOrders({ db, audit, config }) {
 
   function freeItemsUsedToday(buyerId) {
     return db.value(
-      `SELECT IFNULL(SUM(free_items), 0) FROM orders
+      `SELECT COALESCE(SUM(free_items), 0) FROM orders
         WHERE buyer_id = $buyerId AND created_at >= $start AND status <> 'cancelled'`,
       { buyerId, start: startOfLocalDayIso(localDate()) },
     );
   }
 
-  function create(buyer, input, { ip }) {
+  async function create(buyer, input, { ip }) {
     const wanted = new Map();
     for (const item of input.items) wanted.set(item.offerId, (wanted.get(item.offerId) ?? 0) + item.quantity);
 
-    const orderId = db.transaction(() => {
-      const store = db.get(
+    const orderId = await db.transaction(async () => {
+      await db.get(`SELECT id FROM users WHERE id = $id FOR UPDATE`, { id: buyer.id });
+      const store = await db.get(
         `SELECT s.*, u.status AS owner_status FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = $id`,
         { id: input.storeId },
       );
@@ -117,7 +118,7 @@ export function createOrders({ db, audit, config }) {
       let free = 0;
       let weight = 0;
       for (const [offerId, quantity] of wanted) {
-        const offer = db.get(`SELECT * FROM offers WHERE id = $id`, { id: offerId });
+        const offer = await db.get(`SELECT * FROM offers WHERE id = $id`, { id: offerId });
         if (!offer || offer.store_id !== store.id) throw unprocessable('ITEM_STORE_MISMATCH', { offerId });
         if (offer.status !== 'active' || offer.expires_on < today) {
           throw conflict('OFFER_UNAVAILABLE', { offerId, title: offer.title });
@@ -137,7 +138,7 @@ export function createOrders({ db, audit, config }) {
       }
 
       if (free > 0) {
-        const used = freeItemsUsedToday(buyer.id);
+        const used = await freeItemsUsedToday(buyer.id);
         if (used + free > config.freeItemsPerDay) {
           throw conflict('FREE_LIMIT_REACHED', { limit: config.freeItemsPerDay, remaining: Math.max(0, config.freeItemsPerDay - used) });
         }
@@ -153,7 +154,7 @@ export function createOrders({ db, audit, config }) {
 
       const now = nowIso();
       for (const { offer, quantity } of lines) {
-        const res = db.run(
+        const res = await db.run(
           `UPDATE offers SET quantity = quantity - $qty, updated_at = $now WHERE id = $id AND quantity >= $qty`,
           { id: offer.id, qty: quantity, now },
         );
@@ -161,9 +162,9 @@ export function createOrders({ db, audit, config }) {
       }
 
       let code = newOrderCode();
-      while (db.get(`SELECT 1 FROM orders WHERE code = $code`, { code })) code = newOrderCode();
+      while (await db.get(`SELECT 1 FROM orders WHERE code = $code`, { code })) code = newOrderCode();
       const id = newId();
-      db.run(
+      await db.run(
         `INSERT INTO orders (id, code, buyer_id, store_id, status, fulfillment, delivery_address, payment_method,
                              subtotal_cents, delivery_fee_cents, total_cents, original_total_cents, items_count,
                              free_items, weight_grams, pickup_code, notes, created_at, updated_at)
@@ -177,7 +178,7 @@ export function createOrders({ db, audit, config }) {
         },
       );
       for (const { offer, quantity } of lines) {
-        db.run(
+        await db.run(
           `INSERT INTO order_items (order_id, offer_id, title, emoji, category, unit, quantity, unit_price_cents,
                                     unit_original_price_cents, unit_weight_grams)
            VALUES ($order, $offer, $title, $emoji, $category, $unit, $qty, $price, $original, $weight)`,
@@ -194,88 +195,88 @@ export function createOrders({ db, audit, config }) {
     return getForBuyer(buyer.id, orderId);
   }
 
-  function restoreStock(orderId) {
-    const items = db.all(`SELECT offer_id, quantity FROM order_items WHERE order_id = $id AND offer_id IS NOT NULL`, { id: orderId });
+  async function restoreStock(orderId) {
+    const items = await db.all(`SELECT offer_id, quantity FROM order_items WHERE order_id = $id AND offer_id IS NOT NULL`, { id: orderId });
     for (const i of items) {
-      db.run(`UPDATE offers SET quantity = MIN(quantity + $qty, 9999) WHERE id = $id`, { id: i.offer_id, qty: i.quantity });
+      await db.run(`UPDATE offers SET quantity = LEAST(quantity + $qty, 9999) WHERE id = $id`, { id: i.offer_id, qty: i.quantity });
     }
   }
 
-  function listForBuyer(buyerId) {
-    const rows = db.all(`${ORDER_SELECT} WHERE o.buyer_id = $buyerId ORDER BY o.created_at DESC LIMIT 200`, { buyerId });
-    const items = itemsOf(rows.map((r) => r.id));
+  async function listForBuyer(buyerId) {
+    const rows = await db.all(`${ORDER_SELECT} WHERE o.buyer_id = $buyerId ORDER BY o.created_at DESC LIMIT 200`, { buyerId });
+    const items = await itemsOf(rows.map((r) => r.id));
     return rows.map((r) => mapOrder(r, items.get(r.id) ?? []));
   }
 
-  function getForBuyer(buyerId, orderId) {
-    const row = db.get(`${ORDER_SELECT} WHERE o.id = $id AND o.buyer_id = $buyerId`, { id: orderId, buyerId });
+  async function getForBuyer(buyerId, orderId) {
+    const row = await db.get(`${ORDER_SELECT} WHERE o.id = $id AND o.buyer_id = $buyerId`, { id: orderId, buyerId });
     if (!row) throw notFound('ORDER_NOT_FOUND');
-    return mapOrder(row, itemsOf([orderId]).get(orderId) ?? []);
+    return mapOrder(row, (await itemsOf([orderId])).get(orderId) ?? []);
   }
 
-  function cancelByBuyer(buyerId, orderId, reason, { ip }) {
-    const order = getForBuyer(buyerId, orderId);
+  async function cancelByBuyer(buyerId, orderId, reason, { ip }) {
+    const order = await getForBuyer(buyerId, orderId);
     if (!BUYER_CANCELLABLE.includes(order.status)) throw conflict('ORDER_NOT_CANCELLABLE');
-    db.transaction(() => {
-      const res = db.run(
+    await db.transaction(async () => {
+      const res = await db.run(
         `UPDATE orders SET status = 'cancelled', cancelled_at = $now, updated_at = $now, cancelled_by = 'buyer',
                 cancel_reason = $reason
           WHERE id = $id AND status IN ('pending', 'confirmed')`,
         { id: orderId, now: nowIso(), reason: reason || null },
       );
       if (res.changes !== 1) throw conflict('ORDER_NOT_CANCELLABLE');
-      restoreStock(orderId);
+      await restoreStock(orderId);
     });
     audit.record('order.cancelled', { userId: buyerId, ip, details: { order: orderId, by: 'buyer' } });
     return getForBuyer(buyerId, orderId);
   }
 
-  function review(buyerId, orderId, { rating, review: text }, { ip }) {
-    const order = getForBuyer(buyerId, orderId);
+  async function review(buyerId, orderId, { rating, review: text }, { ip }) {
+    const order = await getForBuyer(buyerId, orderId);
     if (order.status !== 'completed') throw conflict('ORDER_NOT_COMPLETED');
     if (order.rating) throw conflict('ORDER_ALREADY_REVIEWED');
-    db.run(`UPDATE orders SET rating = $rating, review = $review, updated_at = $now WHERE id = $id`,
+    await db.run(`UPDATE orders SET rating = $rating, review = $review, updated_at = $now WHERE id = $id`,
       { id: orderId, rating, review: text || null, now: nowIso() });
     audit.record('order.reviewed', { userId: buyerId, ip, details: { order: orderId, rating } });
     return getForBuyer(buyerId, orderId);
   }
 
-  function freeAllowance(buyerId) {
-    const used = freeItemsUsedToday(buyerId);
+  async function freeAllowance(buyerId) {
+    const used = await freeItemsUsedToday(buyerId);
     return { limit: config.freeItemsPerDay, used, remaining: Math.max(0, config.freeItemsPerDay - used) };
   }
 
-  function listForStore(storeId, { scope = 'active', page = 1, pageSize = 50 } = {}) {
+  async function listForStore(storeId, { scope = 'active', page = 1, pageSize = 50 } = {}) {
     const where = scope === 'active'
       ? `o.status IN ('pending', 'confirmed', 'ready')`
       : `o.status IN ('completed', 'cancelled')`;
-    const total = db.value(`SELECT COUNT(*) FROM orders o WHERE o.store_id = $storeId AND ${where}`, { storeId });
-    const rows = db.all(
+    const total = await db.value(`SELECT COUNT(*) FROM orders o WHERE o.store_id = $storeId AND ${where}`, { storeId });
+    const rows = await db.all(
       `${ORDER_SELECT} WHERE o.store_id = $storeId AND ${where}
         ORDER BY ${scope === 'active' ? 'o.created_at ASC' : 'o.updated_at DESC'} LIMIT $limit OFFSET $offset`,
       { storeId, limit: pageSize, offset: (page - 1) * pageSize },
     );
-    const items = itemsOf(rows.map((r) => r.id));
+    const items = await itemsOf(rows.map((r) => r.id));
     return { total, page, pageSize, items: rows.map((r) => mapOrder(r, items.get(r.id) ?? [], { forStore: true })) };
   }
 
-  function getForStore(storeId, orderId) {
-    const row = db.get(`${ORDER_SELECT} WHERE o.id = $id AND o.store_id = $storeId`, { id: orderId, storeId });
+  async function getForStore(storeId, orderId) {
+    const row = await db.get(`${ORDER_SELECT} WHERE o.id = $id AND o.store_id = $storeId`, { id: orderId, storeId });
     if (!row) throw notFound('ORDER_NOT_FOUND');
-    return { row, order: mapOrder(row, itemsOf([orderId]).get(orderId) ?? [], { forStore: true }) };
+    return { row, order: mapOrder(row, (await itemsOf([orderId])).get(orderId) ?? [], { forStore: true }) };
   }
 
-  function updateStatusByStore(storeId, orderId, { status, pickupCode, reason }, { userId, ip }) {
-    const { row } = getForStore(storeId, orderId);
+  async function updateStatusByStore(storeId, orderId, { status, pickupCode, reason }, { userId, ip }) {
+    const { row } = await getForStore(storeId, orderId);
     if (!STORE_TRANSITIONS[row.status]?.includes(status)) throw conflict('INVALID_STATUS_TRANSITION');
     if (status === 'completed' && String(pickupCode ?? '') !== row.pickup_code) {
       audit.record('order.pickup_code_wrong', { userId, ip, details: { order: orderId } });
       throw unprocessable('INVALID_PICKUP_CODE', { fields: { pickupCode: 'invalid_pickup_code' } });
     }
     const now = nowIso();
-    db.transaction(() => {
+    await db.transaction(async () => {
       const column = STATUS_TIME_COLUMN[status];
-      const res = db.run(
+      const res = await db.run(
         `UPDATE orders SET status = $status, ${column} = $now, updated_at = $now
                 ${status === 'cancelled' ? `, cancelled_by = 'store', cancel_reason = $reason` : ''}
           WHERE id = $id AND status = $from`,
@@ -284,29 +285,29 @@ export function createOrders({ db, audit, config }) {
           : { id: orderId, status, now, from: row.status },
       );
       if (res.changes !== 1) throw conflict('INVALID_STATUS_TRANSITION');
-      if (status === 'cancelled') restoreStock(orderId);
+      if (status === 'cancelled') await restoreStock(orderId);
     });
     audit.record('order.status', { userId, ip, details: { order: orderId, from: row.status, to: status } });
-    return getForStore(storeId, orderId).order;
+    return (await getForStore(storeId, orderId)).order;
   }
 
-  function storeSummary(storeId) {
+  async function storeSummary(storeId) {
     const today = localDate();
     const start = startOfLocalDayIso(today);
-    const counts = Object.fromEntries(db.all(
+    const counts = Object.fromEntries((await db.all(
       `SELECT status, COUNT(*) AS n FROM orders WHERE store_id = $storeId AND status IN ('pending', 'confirmed', 'ready')
         GROUP BY status`, { storeId },
-    ).map((r) => [r.status, r.n]));
-    const todayRow = db.get(
+    )).map((r) => [r.status, r.n]));
+    const todayRow = await db.get(
       `SELECT COUNT(*) AS orders,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
-              IFNULL(SUM(CASE WHEN status <> 'cancelled' THEN items_count END), 0) AS items
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
+              COALESCE(SUM(CASE WHEN status <> 'cancelled' THEN items_count END), 0) AS items
          FROM orders WHERE store_id = $storeId AND created_at >= $start`,
       { storeId, start },
     );
-    const offers = db.get(
-      `SELECT COUNT(*) AS active, IFNULL(SUM(quantity), 0) AS stock,
-              IFNULL(SUM(CASE WHEN expires_on = $today THEN 1 ELSE 0 END), 0) AS expiring_today
+    const offers = await db.get(
+      `SELECT COUNT(*) AS active, COALESCE(SUM(quantity), 0) AS stock,
+              COALESCE(SUM(CASE WHEN expires_on = $today THEN 1 ELSE 0 END), 0) AS expiring_today
          FROM offers WHERE store_id = $storeId AND status = 'active' AND quantity > 0 AND expires_on >= $today`,
       { storeId, today },
     );
@@ -321,6 +322,6 @@ export function createOrders({ db, audit, config }) {
 
   return {
     create, listForBuyer, getForBuyer, cancelByBuyer, review, freeAllowance,
-    listForStore, getForStore: (s, o) => getForStore(s, o).order, updateStatusByStore, storeSummary,
+    listForStore, getForStore: async (s, o) => (await getForStore(s, o)).order, updateStatusByStore, storeSummary,
   };
 }

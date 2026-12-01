@@ -8,9 +8,19 @@ Projeto acadêmico da turma 2ª A Informática.
 
 ---
 
-## Como abrir
+## Site no ar
 
-Só precisa do **Node.js 22.13 ou mais novo** ([nodejs.org](https://nodejs.org)). Não há `npm install`, banco para instalar nem internet necessária: o projeto não tem nenhuma dependência externa.
+O PratoFeito roda na internet com o banco de dados no **Supabase** (Postgres na nuvem) e o servidor no **Render**. Qualquer pessoa abre o link no navegador ou no celular, e pode instalar como app (veja "Instalar como app" abaixo).
+
+Como publicar ou atualizar: [docs/PUBLICAR.md](docs/PUBLICAR.md).
+
+---
+
+## Como abrir no computador
+
+Só precisa do **Node.js 22.13 ou mais novo** ([nodejs.org](https://nodejs.org)). Na primeira vez, o iniciador instala sozinho as duas dependências (`pg` e `@electric-sql/pglite`), o que exige internet.
+
+Sem configuração nenhuma, o site usa um Postgres embutido que grava os dados em `data/pgdata` e funciona offline. Com `DATABASE_URL` no `.env`, ele usa o banco do Supabase.
 
 | Sistema | O que fazer |
 |---|---|
@@ -29,9 +39,11 @@ Na tela **Entrar** há botões de acesso rápido. Todas usam a senha `Prato#2026
 |---|---|---|
 | Cliente | `cliente@demo.com` | Vitrine, sacola, pedidos com código de retirada, "Meu impacto" |
 | Estabelecimento | `restaurante@demo.com` | Painel, fila de pedidos, ofertas, importação/exportação CSV, relatórios |
-| Administrador | `admin@demo.com` | Relatórios da plataforma, usuários, registro de segurança |
+| Administrador | `admin@demo.com` | Relatórios da plataforma, usuários, registro de segurança (só no computador) |
 
 Os dados de demonstração (9 lojas, 44 ofertas e cerca de 4 meses de pedidos) são criados na primeira execução. Para começar do zero: `npm run reset`.
+
+No site público, o administrador de demonstração fica desligado (`DEMO_ADMIN=0`). Com a senha publicada aqui, qualquer pessoa poderia ver e suspender usuários reais. O administrador de verdade é criado pelas variáveis `ADMIN_EMAIL` e `ADMIN_PASSWORD`. As contas de demonstração de cliente e loja continuam abertas, mas ninguém consegue trocar a senha, excluir, encerrar as sessões ou renomear essas contas.
 
 ### Abrir no celular
 
@@ -59,7 +71,8 @@ Os dados de demonstração (9 lojas, 44 ofertas e cerca de 4 meses de pedidos) s
 ### Portabilidade
 - **Dispositivos:** layout responsivo do celular ao monitor grande, com barra de abas no celular.
 - **App instalável (PWA):** manifest, ícones e service worker; abre offline com o que já foi carregado.
-- **Sistemas:** roda em Windows, macOS e Linux sem instalar nada além do Node.js; `Dockerfile` incluso.
+- **Sistemas:** roda em Windows, macOS e Linux só com o Node.js; `Dockerfile` e `render.yaml` inclusos.
+- **Na nuvem:** banco Postgres no Supabase, servidor no Render, acessível de qualquer lugar.
 - **Dados (LGPD, art. 18, V):** "Baixar meus dados" exporta tudo da conta em JSON; lojas exportam e importam ofertas por planilha CSV (Excel, LibreOffice, Google Planilhas).
 
 ### Relatórios
@@ -85,6 +98,8 @@ Os dados de demonstração (9 lojas, 44 ofertas e cerca de 4 meses de pedidos) s
 | CSRF | Token assinado (HMAC) exigido em toda alteração + verificação de origem |
 | XSS | Templates com escape automático + **Content-Security-Policy** sem scripts inline |
 | SQL injection | 100% das consultas com parâmetros |
+| Banco na nuvem | O site entra no Supabase com um usuário próprio (`pratofeito_app`) que só lê e grava as tabelas do PratoFeito, sem poder apagar tabelas nem criar outras. As tabelas ficam no esquema `app`, fora da API pública do Supabase, com RLS ligado. A conexão usa TLS com o certificado do Supabase conferido. A senha do banco nunca vai para o GitHub |
+| Contas de demonstração | No site público, o admin de demonstração fica desligado, e as contas de demo não podem ter senha, nome ou sessões alteradas |
 | Acesso indevido | Permissão por papel em cada rota; pedido de outra pessoa responde 404 |
 | Fraude de preço/estoque | Preço sempre recalculado no servidor; baixa de estoque em transação; limite diário de itens grátis |
 | Entradas maliciosas | Validação de todos os campos, limite de tamanho, remoção de caracteres invisíveis, proteção contra `__proto__` |
@@ -102,15 +117,15 @@ Todos esses pontos têm teste automático em `tests/security.test.js`.
 npm test
 ```
 
-São 29 testes, sem dependências: segurança, regras de negócio (estoque com pedidos simultâneos, doações, fluxo do pedido, CSV, relatórios) e consistência das traduções.
+São 30 testes: segurança, regras de negócio (estoque com pedidos simultâneos, doações, fluxo do pedido, CSV, relatórios) e consistência das traduções. Eles rodam num Postgres embutido e temporário, nunca no banco do Supabase.
 
 ---
 
 ## Estrutura
 
 ```
-server/           API e servidor HTTP (Node.js puro + SQLite nativo do Node)
-  db/             esquema do banco e dados de demonstração
+server/           API e servidor HTTP (Node.js + Postgres)
+  db/             esquema do banco, conexão (Supabase ou Postgres embutido) e dados de demonstração
   http/           roteador, cookies, segurança, limites, arquivos estáticos
   lib/            validação, senhas, datas, CSV
   services/       contas, ofertas, pedidos, relatórios, sessões, auditoria
@@ -123,7 +138,16 @@ data/             banco e chave secreta (criados ao rodar; fora do Git)
 
 ## Configuração
 
-Tudo é opcional. Copie `.env.example` para `.env` para mudar porta, fuso horário, limites etc. Para publicar de verdade (atrás de HTTPS): `NODE_ENV=production`, `DEMO_MODE=0`, `ADMIN_EMAIL` e `ADMIN_PASSWORD` para criar o primeiro administrador e, se houver proxy reverso, `TRUST_PROXY=1`.
+Tudo é opcional. Copie `.env.example` para `.env` para mudar porta, fuso horário, limites etc.
+
+| Variável | Para que serve |
+|---|---|
+| `DATABASE_URL` | Conexão do Postgres (Supabase, pooler em modo sessão, porta 5432). Sem ela, o site usa o banco embutido |
+| `DEMO_MODE` | Cria e mantém os dados de demonstração |
+| `DEMO_ADMIN` | Liga ou desliga o `admin@demo.com` (desligado em produção) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Cria o administrador de verdade na primeira subida |
+| `APP_SECRET` | Chave de assinatura dos tokens (32+ caracteres) |
+| `TRUST_PROXY`, `COOKIE_SECURE` | Ligue os dois quando o site estiver atrás de HTTPS (Render) |
 
 Docker:
 

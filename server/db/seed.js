@@ -28,13 +28,13 @@ function localToIso(day, minutes) {
 }
 
 export async function seedDemo({ db, offersService }) {
-  if (db.value(`SELECT value FROM meta WHERE key = 'demo_seeded'`)) return false;
+  if (await db.value(`SELECT value FROM meta WHERE key = 'demo_seeded'`)) return false;
   const today = localDate();
   const firstDay = addDays(today, -HISTORY_DAYS);
   const hashes = {};
   for (const account of DEMO_ACCOUNTS) hashes[account.email] = await hashPassword(DEMO_PASSWORD);
 
-  db.transaction(() => {
+  await db.transaction(async () => {
     const created = (day, minutes = 600) => localToIso(day, minutes);
     const insertUser = (u) => db.run(
       `INSERT INTO users (id, role, name, email, password_hash, phone, city, neighborhood, address, locale, status,
@@ -46,7 +46,7 @@ export async function seedDemo({ db, offersService }) {
     const userIds = {};
     for (const account of DEMO_ACCOUNTS) {
       userIds[account.email] = newId();
-      insertUser({
+      await insertUser({
         id: userIds[account.email], role: account.role, name: account.name, email: account.email,
         hash: hashes[account.email], phone: '66999990000', city: DEMO_CITY,
         neighborhood: account.role === 'buyer' ? 'Centro' : null,
@@ -56,11 +56,11 @@ export async function seedDemo({ db, offersService }) {
     }
 
     const stores = [];
-    DEMO_STORES.forEach((s, index) => {
+    for (const [index, s] of DEMO_STORES.entries()) {
       let ownerId = userIds[s.owner];
       if (!ownerId) {
         ownerId = newId();
-        insertUser({
+        await insertUser({
           id: ownerId, role: 'supplier', name: s.ownerName, email: s.owner, hash: 'disabled',
           phone: `6699${String(1000000 + index * 7331).slice(0, 7)}`, city: DEMO_CITY, neighborhood: null, address: null,
           at: created(addDays(firstDay, index), 600),
@@ -73,19 +73,20 @@ export async function seedDemo({ db, offersService }) {
         cnpj: cnpjFromBase(`${String(12345678 + index * 1111).padStart(8, '0')}0001`),
         phone: `66 3401-${String(2000 + index * 37)}`,
       };
-      db.run(
+      await db.run(
         `INSERT INTO stores (id, owner_id, name, type, cnpj, description, phone, address, neighborhood, city, emoji,
                              opens_at, closes_at, delivery, delivery_fee_cents, status, is_demo, created_at, updated_at)
          VALUES ($id, $ownerId, $name, $type, $cnpj, $description, $phone, $address, $neighborhood, $city, $emoji,
                  $opens, $closes, $delivery, $fee, 'active', 1, $at, $at)`,
         { ...store, at: created(addDays(firstDay, index), 610) },
       );
-      store.offers = s.offers.map(([title, description, category, emoji, unit, weight, original, price, qty, max, start, end, tags, days]) => {
+      store.offers = [];
+      for (const [title, description, category, emoji, unit, weight, original, price, qty, max, start, end, tags, days] of s.offers) {
         const offer = {
           id: newId(), storeId: store.id, title, description, category, emoji, unit, weight, original, price,
           quantity: qty, max, start, end, tags, expires: addDays(today, days),
         };
-        db.run(
+        await db.run(
           `INSERT INTO offers (id, store_id, title, description, category, emoji, unit, weight_grams,
                                original_price_cents, price_cents, quantity, max_per_order, expires_on, pickup_start,
                                pickup_end, tags, status, search, created_at, updated_at)
@@ -93,35 +94,35 @@ export async function seedDemo({ db, offersService }) {
                    $max, $expires, $start, $end, $tags, 'active', $search, $at, $at)`,
           { ...offer, search: offersService.searchTextFor({ title, description, category }, store), at: created(addDays(today, -1), 480) },
         );
-        return offer;
-      });
+        store.offers.push(offer);
+      }
       stores.push(store);
-    });
+    }
 
     const buyers = [{ id: userIds['cliente@demo.com'], day: 0, address: 'Rua das Acácias, 120, apto 3' }];
     const total = BUYER_FIRST.length;
-    BUYER_FIRST.forEach((first, i) => {
+    for (const [i, first] of BUYER_FIRST.entries()) {
       const last = BUYER_LAST[(i * 5) % BUYER_LAST.length];
       const day = Math.floor((i / total) * HISTORY_DAYS * 0.85);
       const id = newId();
       const neighborhood = NEIGHBORHOODS[i % NEIGHBORHOODS.length];
       const address = `Rua ${BUYER_LAST[(i * 3 + 1) % BUYER_LAST.length]}, ${50 + i * 13}`;
-      insertUser({
+      await insertUser({
         id, role: 'buyer', name: `${first} ${last}`,
         email: `${first}.${last}`.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() + `${i}@example.com`,
         hash: 'disabled', phone: `669${String(91000000 + i * 104729).slice(0, 8)}`, city: DEMO_CITY, neighborhood,
         address, at: created(addDays(firstDay, day), 600 + i * 7),
       });
       buyers.push({ id, day, address: `${address}, ${neighborhood}` });
-    });
+    }
 
-    db.run(`INSERT INTO meta (key, value) VALUES ('demo_seeded', $v)`, { v: today });
-    generateOrders(db, { stores, buyers, firstDay, from: firstDay, to: today });
+    await db.run(`INSERT INTO meta (key, value) VALUES ('demo_seeded', $v)`, { v: today });
+    await generateOrders(db, { stores, buyers, firstDay, from: firstDay, to: today });
   });
   return true;
 }
 
-function generateOrders(db, { stores, buyers, firstDay, from, to }) {
+async function generateOrders(db, { stores, buyers, firstDay, from, to }) {
   const today = localDate();
   const nowMinutes = toMinutes(localTime());
   const totalWeight = stores.reduce((s, st) => s + st.weight, 0);
@@ -184,8 +185,8 @@ function generateOrders(db, { stores, buyers, firstDay, from, to }) {
 
       const id = newId();
       let code = newOrderCode();
-      while (db.get(`SELECT 1 FROM orders WHERE code = $code`, { code })) code = newOrderCode();
-      db.run(
+      while (await db.get(`SELECT 1 FROM orders WHERE code = $code`, { code })) code = newOrderCode();
+      await db.run(
         `INSERT INTO orders (id, code, buyer_id, store_id, status, fulfillment, delivery_address, payment_method,
                              subtotal_cents, delivery_fee_cents, total_cents, original_total_cents, items_count, free_items,
                              weight_grams, pickup_code, notes, rating, review, cancel_reason, cancelled_by, created_at,
@@ -203,7 +204,7 @@ function generateOrders(db, { stores, buyers, firstDay, from, to }) {
         },
       );
       for (const { offer, qty } of items) {
-        db.run(
+        await db.run(
           `INSERT INTO order_items (order_id, offer_id, title, emoji, category, unit, quantity, unit_price_cents,
                                     unit_original_price_cents, unit_weight_grams)
            VALUES ($order, $offer, $title, $emoji, $category, $unit, $qty, $price, $original, $weight)`,
@@ -216,37 +217,47 @@ function generateOrders(db, { stores, buyers, firstDay, from, to }) {
     }
     day = addDays(day, 1);
   }
-  db.run(`INSERT INTO meta (key, value) VALUES ('demo_last_day', $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, { v: to });
+  await db.run(`INSERT INTO meta (key, value) VALUES ('demo_last_day', $v) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, { v: to });
 }
 
-export function catchUpDemo({ db }) {
-  const last = db.value(`SELECT value FROM meta WHERE key = 'demo_last_day'`);
-  const seeded = db.value(`SELECT value FROM meta WHERE key = 'demo_seeded'`);
+export async function catchUpDemo({ db }) {
+  const last = await db.value(`SELECT value FROM meta WHERE key = 'demo_last_day'`);
+  const seeded = await db.value(`SELECT value FROM meta WHERE key = 'demo_seeded'`);
   if (!last || !seeded) return 0;
   const today = localDate();
   if (last >= today) return 0;
 
-  const stores = db.all(`SELECT * FROM stores WHERE is_demo = 1 AND status = 'active'`).map((s, i) => ({
+  const storeRows = await db.all(`SELECT * FROM stores WHERE is_demo = 1 AND status = 'active' ORDER BY created_at, id`);
+  const offerRows = await db.all(
+    `SELECT o.* FROM offers o JOIN stores s ON s.id = o.store_id
+      WHERE s.is_demo = 1 AND o.status = 'active' ORDER BY o.created_at, o.id`,
+  );
+  const stores = storeRows.map((s, i) => ({
     id: s.id, delivery: s.delivery, fee: s.delivery_fee_cents, weight: DEMO_STORES.find((d) => d.name === s.name)?.weight ?? 1,
-    offers: db.all(`SELECT * FROM offers WHERE store_id = $id AND status = 'active'`, { id: s.id }).map((o) => ({
+    offers: offerRows.filter((o) => o.store_id === s.id).map((o) => ({
       id: o.id, title: o.title, emoji: o.emoji, category: o.category, unit: o.unit, weight: o.weight_grams,
       original: o.original_price_cents, price: o.price_cents, start: o.pickup_start,
     })),
     index: i,
   })).filter((s) => s.offers.length);
-  const buyers = db.all(`SELECT id, address, neighborhood FROM users WHERE role = 'buyer' AND is_demo = 1 AND status = 'active'`)
-    .map((b) => ({ id: b.id, day: 0, address: [b.address, b.neighborhood].filter(Boolean).join(', ') }));
+  const buyers = (await db.all(
+    `SELECT id, address, neighborhood FROM users WHERE role = 'buyer' AND is_demo = 1 AND status = 'active' ORDER BY created_at, id`,
+  )).map((b) => ({ id: b.id, day: 0, address: [b.address, b.neighborhood].filter(Boolean).join(', ') }));
   if (!stores.length || !buyers.length) return 0;
 
   const start = localToIso(today, 0);
-  db.transaction(() => {
-    db.run(
+  await db.transaction(async () => {
+    const claimed = await db.run(
+      `UPDATE meta SET value = $today WHERE key = 'demo_last_day' AND value = $last`, { today, last },
+    );
+    if (claimed.changes !== 1) return;
+    await db.run(
       `UPDATE orders SET status = 'completed', completed_at = updated_at
         WHERE status IN ('pending', 'confirmed', 'ready') AND created_at < $start
           AND store_id IN (SELECT id FROM stores WHERE is_demo = 1)`,
       { start },
     );
-    generateOrders(db, { stores, buyers, firstDay: addDays(seeded, -HISTORY_DAYS), from: addDays(last, 1), to: today });
+    await generateOrders(db, { stores, buyers, firstDay: addDays(seeded, -HISTORY_DAYS), from: addDays(last, 1), to: today });
   });
   return 1;
 }

@@ -5,6 +5,8 @@ import path from 'node:path';
 export async function startTestServer({ demo = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pratofeito-test-'));
   process.env.NODE_ENV = 'test';
+  delete process.env.DATABASE_URL;
+  process.env.DB_DIR = path.join(dir, 'pgdata');
   process.env.DATA_DIR = dir;
   process.env.DEMO_MODE = demo ? '1' : '0';
   process.env.APP_SECRET = 'test-secret-with-at-least-32-characters!!';

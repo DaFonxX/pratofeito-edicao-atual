@@ -1,6 +1,6 @@
 import { CO2_PER_KG, GRAMS_PER_MEAL } from '../lib/catalog.js';
 import { toCsv } from '../lib/csv.js';
-import { addDays, diffDays, localDate, sqliteTzModifier, startOfLocalDayIso } from '../lib/time.js';
+import { addDays, dbTimezone, diffDays, localDate, startOfLocalDayIso } from '../lib/time.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
@@ -19,17 +19,17 @@ export function createReports({ db }) {
     };
   }
 
-  function kpisFor(scopeSql, scopeParams, startIso, endIso) {
-    const row = db.get(
+  async function kpisFor(scopeSql, scopeParams, startIso, endIso) {
+    const row = await db.get(
       `SELECT COUNT(*) AS orders,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN 1 END), 0) AS completed,
-              IFNULL(SUM(CASE WHEN status = 'cancelled' THEN 1 END), 0) AS cancelled,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN items_count END), 0) AS items,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN free_items END), 0) AS donations,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings,
-              IFNULL(SUM(CASE WHEN status = 'completed' AND total_cents > 0 THEN 1 END), 0) AS paid_orders,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 END), 0) AS completed,
+              COALESCE(SUM(CASE WHEN status = 'cancelled' THEN 1 END), 0) AS cancelled,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN items_count END), 0) AS items,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN free_items END), 0) AS donations,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings,
+              COALESCE(SUM(CASE WHEN status = 'completed' AND total_cents > 0 THEN 1 END), 0) AS paid_orders,
               ROUND(AVG(rating), 2) AS rating,
               COUNT(DISTINCT buyer_id) AS customers
          FROM orders o
@@ -54,15 +54,15 @@ export function createReports({ db }) {
     };
   }
 
-  function seriesFor(scopeSql, scopeParams, p) {
-    const tz = sqliteTzModifier();
-    const rows = db.all(
-      `SELECT date(o.created_at, $tz) AS day,
+  async function seriesFor(scopeSql, scopeParams, p) {
+    const tz = dbTimezone();
+    const rows = await db.all(
+      `SELECT to_char(o.created_at::timestamptz AT TIME ZONE $tz, 'YYYY-MM-DD') AS day,
               COUNT(*) AS orders,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN free_items END), 0) AS donations,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN total_cents END), 0) AS revenue,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN free_items END), 0) AS donations,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings
          FROM orders o
         WHERE ${scopeSql} AND o.created_at >= $start AND o.created_at < $end
         GROUP BY day ORDER BY day`,
@@ -85,73 +85,73 @@ export function createReports({ db }) {
     return out;
   }
 
-  function breakdowns(scopeSql, scopeParams, p) {
+  async function breakdowns(scopeSql, scopeParams, p) {
     const params = { ...scopeParams, start: p.startIso, end: p.endIso };
-    const byCategory = db.all(
+    const byCategory = (await db.all(
       `SELECT i.category, SUM(i.quantity) AS items, SUM(i.quantity * i.unit_price_cents) AS revenue,
               SUM(i.quantity * i.unit_weight_grams) AS weight
          FROM order_items i JOIN orders o ON o.id = i.order_id
         WHERE ${scopeSql} AND o.status = 'completed' AND o.created_at >= $start AND o.created_at < $end
         GROUP BY i.category ORDER BY items DESC`,
       params,
-    ).map((r) => ({ category: r.category, items: r.items, revenueCents: r.revenue, foodKg: round1(r.weight / 1000) }));
-    const byStatus = db.all(
+    )).map((r) => ({ category: r.category, items: r.items, revenueCents: r.revenue, foodKg: round1(r.weight / 1000) }));
+    const byStatus = await db.all(
       `SELECT status, COUNT(*) AS count FROM orders o
         WHERE ${scopeSql} AND o.created_at >= $start AND o.created_at < $end GROUP BY status`,
       params,
     );
-    const byFulfillment = db.all(
+    const byFulfillment = await db.all(
       `SELECT fulfillment, COUNT(*) AS count FROM orders o
         WHERE ${scopeSql} AND o.status <> 'cancelled' AND o.created_at >= $start AND o.created_at < $end
         GROUP BY fulfillment`,
       params,
     );
-    const byPayment = db.all(
+    const byPayment = (await db.all(
       `SELECT payment_method AS method, COUNT(*) AS count, SUM(total_cents) AS revenue FROM orders o
         WHERE ${scopeSql} AND o.status = 'completed' AND o.created_at >= $start AND o.created_at < $end
         GROUP BY payment_method ORDER BY count DESC`,
       params,
-    ).map((r) => ({ method: r.method, count: r.count, revenueCents: r.revenue }));
-    const tz = sqliteTzModifier();
-    const byWeekdayHour = db.all(
-      `SELECT CAST(strftime('%w', o.created_at, $tz) AS INTEGER) AS weekday,
-              CAST(strftime('%H', o.created_at, $tz) AS INTEGER) AS hour, COUNT(*) AS count
+    )).map((r) => ({ method: r.method, count: r.count, revenueCents: r.revenue }));
+    const tz = dbTimezone();
+    const byWeekdayHour = await db.all(
+      `SELECT EXTRACT(DOW FROM o.created_at::timestamptz AT TIME ZONE $tz)::int AS weekday,
+              EXTRACT(HOUR FROM o.created_at::timestamptz AT TIME ZONE $tz)::int AS hour, COUNT(*) AS count
          FROM orders o
         WHERE ${scopeSql} AND o.status <> 'cancelled' AND o.created_at >= $start AND o.created_at < $end
         GROUP BY weekday, hour`,
       { ...params, tz },
     );
-    const topOffers = db.all(
+    const topOffers = (await db.all(
       `SELECT i.title, i.emoji, i.category, SUM(i.quantity) AS items, SUM(i.quantity * i.unit_price_cents) AS revenue,
               SUM(i.quantity * i.unit_weight_grams) AS weight
          FROM order_items i JOIN orders o ON o.id = i.order_id
         WHERE ${scopeSql} AND o.status = 'completed' AND o.created_at >= $start AND o.created_at < $end
         GROUP BY i.title, i.emoji, i.category ORDER BY items DESC, revenue DESC LIMIT 8`,
       params,
-    ).map((r) => ({ ...r, revenueCents: r.revenue, foodKg: round1(r.weight / 1000), revenue: undefined, weight: undefined }));
+    )).map((r) => ({ ...r, revenueCents: r.revenue, foodKg: round1(r.weight / 1000), revenue: undefined, weight: undefined }));
     return { byCategory, byStatus, byFulfillment, byPayment, byWeekdayHour, topOffers };
   }
 
-  function storeReport(storeId, from, to) {
+  async function storeReport(storeId, from, to) {
     const p = period(from, to);
     const scope = 'o.store_id = $storeId';
     const params = { storeId };
     return {
       range: { from: p.from, to: p.to, days: p.days, prevFrom: p.prevFrom, prevTo: p.prevTo },
-      kpis: kpisFor(scope, params, p.startIso, p.endIso),
-      previous: kpisFor(scope, params, p.prevStartIso, p.prevEndIso),
-      series: seriesFor(scope, params, p),
-      ...breakdowns(scope, params, p),
+      kpis: await kpisFor(scope, params, p.startIso, p.endIso),
+      previous: await kpisFor(scope, params, p.prevStartIso, p.prevEndIso),
+      series: await seriesFor(scope, params, p),
+      ...(await breakdowns(scope, params, p)),
     };
   }
 
-  function adminReport(from, to) {
+  async function adminReport(from, to) {
     const p = period(from, to);
     const scope = '1 = 1';
-    const base = breakdowns(scope, {}, p);
-    const tz = sqliteTzModifier();
-    const signups = db.all(
-      `SELECT date(created_at, $tz) AS day, role, COUNT(*) AS n FROM users
+    const base = await breakdowns(scope, {}, p);
+    const tz = dbTimezone();
+    const signups = await db.all(
+      `SELECT to_char(created_at::timestamptz AT TIME ZONE $tz, 'YYYY-MM-DD') AS day, role, COUNT(*) AS n FROM users
         WHERE created_at >= $start AND created_at < $end GROUP BY day, role`,
       { tz, start: p.startIso, end: p.endIso },
     );
@@ -165,7 +165,7 @@ export function createReports({ db }) {
         suppliers: rows.find((r) => r.role === 'supplier')?.n ?? 0,
       });
     }
-    const topStores = db.all(
+    const topStores = (await db.all(
       `SELECT s.id, s.name, s.emoji, s.neighborhood, COUNT(*) AS orders,
               SUM(CASE WHEN o.status = 'completed' THEN o.total_cents ELSE 0 END) AS revenue,
               SUM(CASE WHEN o.status = 'completed' THEN o.weight_grams ELSE 0 END) AS weight,
@@ -174,22 +174,22 @@ export function createReports({ db }) {
         WHERE o.created_at >= $start AND o.created_at < $end
         GROUP BY s.id ORDER BY revenue DESC LIMIT 10`,
       { start: p.startIso, end: p.endIso },
-    ).map((r) => ({ ...r, revenueCents: r.revenue, foodKg: round1(r.weight / 1000), revenue: undefined, weight: undefined }));
-    const users = db.get(
-      `SELECT SUM(role = 'buyer') AS buyers, SUM(role = 'supplier') AS suppliers, SUM(role = 'admin') AS admins,
-              SUM(status = 'suspended') AS suspended FROM users`,
+    )).map((r) => ({ ...r, revenueCents: r.revenue, foodKg: round1(r.weight / 1000), revenue: undefined, weight: undefined }));
+    const users = await db.get(
+      `SELECT COUNT(*) FILTER (WHERE role = 'buyer') AS buyers, COUNT(*) FILTER (WHERE role = 'supplier') AS suppliers, COUNT(*) FILTER (WHERE role = 'admin') AS admins,
+              COUNT(*) FILTER (WHERE status = 'suspended') AS suspended FROM users`,
     );
-    const security = db.get(
-      `SELECT SUM(event = 'auth.login') AS logins, SUM(event = 'auth.login_failed') AS failed,
-              SUM(event = 'auth.locked') AS locked, SUM(event LIKE 'security.%') AS blocked
+    const security = await db.get(
+      `SELECT COUNT(*) FILTER (WHERE event = 'auth.login') AS logins, COUNT(*) FILTER (WHERE event = 'auth.login_failed') AS failed,
+              COUNT(*) FILTER (WHERE event = 'auth.locked') AS locked, COUNT(*) FILTER (WHERE event LIKE 'security.%') AS blocked
          FROM audit_log WHERE at >= $start AND at < $end`,
       { start: p.startIso, end: p.endIso },
     );
     return {
       range: { from: p.from, to: p.to, days: p.days, prevFrom: p.prevFrom, prevTo: p.prevTo },
-      kpis: kpisFor(scope, {}, p.startIso, p.endIso),
-      previous: kpisFor(scope, {}, p.prevStartIso, p.prevEndIso),
-      series: seriesFor(scope, {}, p),
+      kpis: await kpisFor(scope, {}, p.startIso, p.endIso),
+      previous: await kpisFor(scope, {}, p.prevStartIso, p.prevEndIso),
+      series: await seriesFor(scope, {}, p),
       signups: signupSeries,
       topStores,
       users: { buyers: users.buyers ?? 0, suppliers: users.suppliers ?? 0, admins: users.admins ?? 0, suspended: users.suspended ?? 0 },
@@ -198,17 +198,17 @@ export function createReports({ db }) {
     };
   }
 
-  function buyerReport(buyerId) {
+  async function buyerReport(buyerId) {
     const scope = 'o.buyer_id = $buyerId';
     const params = { buyerId };
-    const all = kpisFor(scope, params, '0000', '9999');
-    const tz = sqliteTzModifier();
+    const all = await kpisFor(scope, params, '0000', '9999');
+    const tz = dbTimezone();
     const today = localDate();
     const firstMonth = `${addDays(today, -160).slice(0, 7)}-01`;
-    const monthly = db.all(
-      `SELECT strftime('%Y-%m', o.created_at, $tz) AS month,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings,
-              IFNULL(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
+    const monthly = await db.all(
+      `SELECT to_char(o.created_at::timestamptz AT TIME ZONE $tz, 'YYYY-MM') AS month,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN original_total_cents - subtotal_cents END), 0) AS savings,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN weight_grams END), 0) AS weight,
               COUNT(*) AS orders
          FROM orders o WHERE ${scope} AND o.created_at >= $start GROUP BY month ORDER BY month`,
       { ...params, tz, start: startOfLocalDayIso(firstMonth) },
@@ -222,22 +222,22 @@ export function createReports({ db }) {
       const [y, m] = key.split('-').map(Number);
       cursor = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
     }
-    const byCategory = db.all(
+    const byCategory = await db.all(
       `SELECT i.category, SUM(i.quantity) AS items FROM order_items i JOIN orders o ON o.id = i.order_id
         WHERE ${scope} AND o.status = 'completed' GROUP BY i.category ORDER BY items DESC`,
       params,
     );
-    const stores = db.value(
+    const stores = await db.value(
       `SELECT COUNT(DISTINCT store_id) FROM orders o WHERE ${scope} AND status = 'completed'`, params,
     );
     return { kpis: all, months, byCategory, stores };
   }
 
-  function publicImpact() {
-    const k = kpisFor('1 = 1', {}, '0000', '9999');
+  async function publicImpact() {
+    const k = await kpisFor('1 = 1', {}, '0000', '9999');
     const today = localDate();
-    const live = db.get(
-      `SELECT COUNT(*) AS offers, IFNULL(SUM(CASE WHEN o.price_cents = 0 THEN 1 END), 0) AS free,
+    const live = await db.get(
+      `SELECT COUNT(*) AS offers, COALESCE(SUM(CASE WHEN o.price_cents = 0 THEN 1 END), 0) AS free,
               COUNT(DISTINCT o.store_id) AS stores
          FROM offers o JOIN stores s ON s.id = o.store_id JOIN users u ON u.id = s.owner_id
         WHERE o.status = 'active' AND o.quantity > 0 AND o.expires_on >= $today AND s.status = 'active' AND u.status = 'active'`,
@@ -259,12 +259,12 @@ export function createReports({ db }) {
       'Peso (kg)', 'Subtotal (R$)', 'Envío (R$)', 'Total (R$)', 'Ahorro del cliente (R$)', 'Calificación'],
   };
 
-  function ordersCsv({ storeId = null, from, to, locale = 'pt-BR' }) {
+  async function ordersCsv({ storeId = null, from, to, locale = 'pt-BR' }) {
     const p = period(from, to);
     const delimiter = locale === 'en' ? ',' : ';';
     const num = (n) => (delimiter === ';' ? String(n).replace('.', ',') : String(n));
     const money = (c) => num((c / 100).toFixed(2));
-    const rows = db.all(
+    const rows = await db.all(
       `SELECT o.code, o.created_at, o.status, s.name AS store, u.name AS buyer, o.fulfillment, o.payment_method,
               o.items_count, o.free_items, o.weight_grams, o.subtotal_cents, o.delivery_fee_cents, o.total_cents,
               o.original_total_cents, o.rating

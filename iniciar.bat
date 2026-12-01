@@ -19,6 +19,17 @@ if not defined NODE_EXE (
   exit /b 1
 )
 
+if not exist "node_modules\pg\package.json" (
+  echo   Instalando as dependencias pela primeira vez...
+  call npm install --omit=dev --no-audit --no-fund
+  if errorlevel 1 (
+    echo.
+    echo   Nao consegui instalar as dependencias. Verifique a internet e tente de novo.
+    pause
+    exit /b 1
+  )
+)
+
 "%NODE_EXE%" server\index.js --open
 echo.
 echo   O servidor parou. Veja a mensagem acima.

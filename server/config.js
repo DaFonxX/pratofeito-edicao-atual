@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const envFile = path.join(ROOT, '.env');
-if (existsSync(envFile)) {
+if (process.env.NODE_ENV !== 'test' && existsSync(envFile)) {
   try { process.loadEnvFile(envFile); } catch {}
 }
 
@@ -50,13 +50,18 @@ export const config = Object.freeze({
   port: int(env.PORT, 3000, 0, 65535),
   host: env.HOST || (args.has('--lan') ? '0.0.0.0' : '127.0.0.1'),
   dataDir,
-  dbFile: env.DB_FILE || path.join(dataDir, 'pratofeito.db'),
+  databaseUrl: env.DATABASE_URL || null,
+  dbDir: env.DB_DIR || path.join(dataDir, 'pgdata'),
+  dbMigrate: flag(env.DB_MIGRATE, false),
+  dbSsl: flag(env.DB_SSL, true),
+  dbPoolSize: int(env.DB_POOL_SIZE, 5, 1, 20),
   publicDir: path.join(ROOT, 'public'),
   secret: loadSecret(),
   demo: flag(env.DEMO_MODE, !isProd),
+  demoAdmin: flag(env.DEMO_ADMIN, !isProd),
   cookieSecure: flag(env.COOKIE_SECURE, isProd),
   trustProxy: flag(env.TRUST_PROXY, false),
-  publicOrigin: env.PUBLIC_ORIGIN ? env.PUBLIC_ORIGIN.replace(/\/$/, '') : null,
+  publicOrigin: (env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL) ? (env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL).replace(/\/$/, '') : null,
   timezone: env.APP_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo',
   sessionDays: int(env.SESSION_DAYS, 7, 1, 30),
   freeItemsPerDay: int(env.FREE_ITEMS_PER_DAY, 3, 1, 20),

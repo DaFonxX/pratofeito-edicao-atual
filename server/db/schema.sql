@@ -1,8 +1,10 @@
-CREATE TABLE IF NOT EXISTS users (
+CREATE SCHEMA IF NOT EXISTS app;
+
+CREATE TABLE IF NOT EXISTS app.users (
   id                  TEXT PRIMARY KEY,
   role                TEXT NOT NULL CHECK (role IN ('buyer', 'supplier', 'admin')),
   name                TEXT NOT NULL CHECK (length(name) BETWEEN 2 AND 80),
-  email               TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email               TEXT NOT NULL CHECK (email = lower(email)),
   password_hash       TEXT NOT NULL,
   phone               TEXT,
   city                TEXT,
@@ -16,10 +18,12 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at       TEXT,
   password_changed_at TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON app.users (email);
+CREATE INDEX IF NOT EXISTS idx_users_created ON app.users (created_at);
 
-CREATE TABLE IF NOT EXISTS stores (
+CREATE TABLE IF NOT EXISTS app.stores (
   id                 TEXT PRIMARY KEY,
-  owner_id           TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  owner_id           TEXT NOT NULL UNIQUE REFERENCES app.users(id) ON DELETE CASCADE,
   name               TEXT NOT NULL CHECK (length(name) BETWEEN 2 AND 80),
   type               TEXT NOT NULL CHECK (type IN ('restaurant', 'bakery', 'market', 'produce', 'cafe', 'farm', 'other')),
   cnpj               TEXT NOT NULL UNIQUE,
@@ -39,9 +43,9 @@ CREATE TABLE IF NOT EXISTS stores (
   updated_at         TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS offers (
+CREATE TABLE IF NOT EXISTS app.offers (
   id                   TEXT PRIMARY KEY,
-  store_id             TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  store_id             TEXT NOT NULL REFERENCES app.stores(id) ON DELETE CASCADE,
   title                TEXT NOT NULL CHECK (length(title) BETWEEN 3 AND 80),
   description          TEXT NOT NULL DEFAULT '',
   category             TEXT NOT NULL CHECK (category IN ('meals', 'bakery', 'fruits', 'vegetables', 'dairy', 'groceries', 'drinks', 'sweets')),
@@ -61,14 +65,14 @@ CREATE TABLE IF NOT EXISTS offers (
   created_at           TEXT NOT NULL,
   updated_at           TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_offers_listing ON offers (status, expires_on);
-CREATE INDEX IF NOT EXISTS idx_offers_store ON offers (store_id, status);
+CREATE INDEX IF NOT EXISTS idx_offers_listing ON app.offers (status, expires_on);
+CREATE INDEX IF NOT EXISTS idx_offers_store ON app.offers (store_id, status);
 
-CREATE TABLE IF NOT EXISTS orders (
+CREATE TABLE IF NOT EXISTS app.orders (
   id                   TEXT PRIMARY KEY,
   code                 TEXT NOT NULL UNIQUE,
-  buyer_id             TEXT REFERENCES users(id) ON DELETE SET NULL,
-  store_id             TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  buyer_id             TEXT REFERENCES app.users(id) ON DELETE SET NULL,
+  store_id             TEXT NOT NULL REFERENCES app.stores(id) ON DELETE CASCADE,
   status               TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'ready', 'completed', 'cancelled')),
   fulfillment          TEXT NOT NULL CHECK (fulfillment IN ('pickup', 'delivery')),
   delivery_address     TEXT,
@@ -93,14 +97,14 @@ CREATE TABLE IF NOT EXISTS orders (
   completed_at         TEXT,
   cancelled_at         TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_orders_buyer ON orders (buyer_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_orders_store ON orders (store_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_orders_created ON orders (created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_buyer ON app.orders (buyer_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_store ON app.orders (store_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_created ON app.orders (created_at);
 
-CREATE TABLE IF NOT EXISTS order_items (
-  id                        INTEGER PRIMARY KEY,
-  order_id                  TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  offer_id                  TEXT REFERENCES offers(id) ON DELETE SET NULL,
+CREATE TABLE IF NOT EXISTS app.order_items (
+  id                        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  order_id                  TEXT NOT NULL REFERENCES app.orders(id) ON DELETE CASCADE,
+  offer_id                  TEXT REFERENCES app.offers(id) ON DELETE SET NULL,
   title                     TEXT NOT NULL,
   emoji                     TEXT NOT NULL,
   category                  TEXT NOT NULL,
@@ -110,40 +114,42 @@ CREATE TABLE IF NOT EXISTS order_items (
   unit_original_price_cents INTEGER NOT NULL CHECK (unit_original_price_cents >= 0),
   unit_weight_grams         INTEGER NOT NULL CHECK (unit_weight_grams >= 0)
 );
-CREATE INDEX IF NOT EXISTS idx_items_order ON order_items (order_id);
-CREATE INDEX IF NOT EXISTS idx_items_offer ON order_items (offer_id);
+CREATE INDEX IF NOT EXISTS idx_items_order ON app.order_items (order_id);
+CREATE INDEX IF NOT EXISTS idx_items_offer ON app.order_items (offer_id);
 
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE IF NOT EXISTS app.sessions (
   id           TEXT PRIMARY KEY,
-  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
   created_at   TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   expires_at   TEXT NOT NULL,
   user_agent   TEXT,
   ip           TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON app.sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON app.sessions (expires_at);
 
-CREATE TABLE IF NOT EXISTS audit_log (
-  id      INTEGER PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS app.audit_log (
+  id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at      TEXT NOT NULL,
   user_id TEXT,
   event   TEXT NOT NULL,
   ip      TEXT,
   details TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log (at);
-CREATE INDEX IF NOT EXISTS idx_audit_event ON audit_log (event, at);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON app.audit_log (at);
+CREATE INDEX IF NOT EXISTS idx_audit_event ON app.audit_log (event, at);
+CREATE INDEX IF NOT EXISTS idx_audit_user ON app.audit_log (user_id);
 
-CREATE TABLE IF NOT EXISTS favorites (
-  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  store_id   TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS app.favorites (
+  user_id    TEXT NOT NULL REFERENCES app.users(id) ON DELETE CASCADE,
+  store_id   TEXT NOT NULL REFERENCES app.stores(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, store_id)
 );
+CREATE INDEX IF NOT EXISTS idx_favorites_store ON app.favorites (store_id);
 
-CREATE TABLE IF NOT EXISTS meta (
+CREATE TABLE IF NOT EXISTS app.meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );

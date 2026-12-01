@@ -11,4 +11,9 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+if [ ! -f node_modules/pg/package.json ]; then
+  echo "  Instalando as dependências pela primeira vez..."
+  npm install --omit=dev --no-audit --no-fund || { echo "  Não consegui instalar as dependências. Verifique a internet."; exit 1; }
+fi
+
 exec node server/index.js --open

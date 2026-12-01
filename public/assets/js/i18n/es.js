@@ -346,7 +346,7 @@ export default {
     ORDER_ALREADY_REVIEWED: 'Ya valoraste este pedido.', INVALID_STATUS_TRANSITION: 'El pedido cambió de estado. Actualiza la página.',
     INVALID_PICKUP_CODE: 'Código de retiro incorrecto.', CSV_EMPTY: 'La planilla está vacía.', CSV_TOO_MANY_ROWS: 'La planilla puede tener hasta {max} filas.',
     CSV_MISSING_COLUMNS: 'Faltan columnas en la planilla: {columns}.', ADMIN_CANNOT_SELF_DELETE: 'Los administradores no pueden eliminar su propia cuenta.',
-    CANNOT_CHANGE_SELF: 'No puedes cambiar tu propia cuenta aquí.', CANNOT_CHANGE_ADMIN: 'Las cuentas de administrador no se pueden suspender.',
+    CANNOT_CHANGE_SELF: 'No puedes cambiar tu propia cuenta aquí.', CANNOT_CHANGE_ADMIN: 'Las cuentas de administrador no se pueden suspender.', DEMO_ACCOUNT_LOCKED: 'Esta es una cuenta de demostración compartida: su contraseña, eliminación y sesiones no se pueden cambiar. Crea tu propia cuenta para probarlo.',
   },
   validation: {
     required: 'Completa este campo.', invalid: 'Valor inválido.', too_short: 'Demasiado corto.', too_long: 'Demasiado largo.',
