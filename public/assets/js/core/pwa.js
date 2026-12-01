@@ -5,12 +5,17 @@ let deferredPrompt = null;
 const listeners = new Set();
 const emit = () => { for (const fn of listeners) fn(); };
 
-export const canInstall = () => !!deferredPrompt;
 export const onInstallChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const canInstall = () => !!deferredPrompt || (isIos() && !isStandalone());
 
 export async function promptInstall() {
-  if (!deferredPrompt) return false;
+  if (!deferredPrompt) {
+    if (isIos()) toast(t('pwa.iosHint'), { type: 'info', duration: 15000 });
+    return false;
+  }
   deferredPrompt.prompt();
   const { outcome } = await deferredPrompt.userChoice;
   deferredPrompt = null;
@@ -33,7 +38,7 @@ export function initPwa() {
   window.addEventListener('online', () => toast(t('pwa.online')));
 
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
-  window.addEventListener('load', async () => {
+  const register = async () => {
     try {
       const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
       const notify = (worker) => {
@@ -60,5 +65,7 @@ export function initPwa() {
     } catch {
       return;
     }
-  });
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
 }

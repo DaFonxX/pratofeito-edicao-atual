@@ -196,6 +196,7 @@ export default {
     alreadyInstalled: 'You are using the installed app.', install: 'Install app', installed: 'PratoFeito installed!',
     offline: 'You are offline. Showing what was already loaded.', online: 'Back online.',
     update: 'A new version of PratoFeito is available.', reload: 'Update',
+    iosHint: 'On iPhone: tap Share (the square with an arrow), then "Add to Home Screen".',
   },
   supplier: {
     dashboardOf: 'Dashboard for', newOffer: 'New offer', editOffer: 'Edit offer', store_active: 'Store open', store_paused: 'Store paused',

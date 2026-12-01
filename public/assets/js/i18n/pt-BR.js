@@ -196,6 +196,7 @@ export default {
     alreadyInstalled: 'Você está usando o app instalado.', install: 'Instalar app', installed: 'PratoFeito instalado!',
     offline: 'Você está sem internet. Mostrando o que já foi carregado.', online: 'Conexão de volta.',
     update: 'Há uma versão nova do PratoFeito.', reload: 'Atualizar',
+    iosHint: 'No iPhone: toque em Compartilhar (o quadrado com a seta) e depois em "Adicionar à Tela de Início".',
   },
   supplier: {
     dashboardOf: 'Painel de', newOffer: 'Nova oferta', editOffer: 'Editar oferta', store_active: 'Loja aberta', store_paused: 'Loja pausada',

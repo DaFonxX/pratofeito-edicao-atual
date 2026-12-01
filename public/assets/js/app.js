@@ -10,6 +10,7 @@ const view = (path) => () => import(path);
 
 async function boot() {
   initTheme();
+  initPwa();
   await initI18n();
   try {
     await session.load();
@@ -23,7 +24,6 @@ async function boot() {
   defineRoutes(routes(view));
   await startRouter();
   onLocaleChange(() => refresh());
-  initPwa();
 }
 
 boot();
