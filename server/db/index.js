@@ -45,9 +45,7 @@ async function connectRemote(url, { ssl, poolSize }) {
     connectionTimeoutMillis: 10_000,
     ssl: ssl ? { rejectUnauthorized: true, ca: [SUPABASE_CA, ...tls.rootCertificates] } : undefined,
     application_name: 'pratofeito',
-  });
-  pool.on('connect', (client) => {
-    client.query(`SET search_path TO app, public; SET statement_timeout = '15s'`).catch(() => {});
+    options: '-c search_path=app,public -c statement_timeout=15s',
   });
   pool.on('error', (err) => log.warn('Conexão com o banco caiu; outra será aberta', { error: err.message }));
   return {
