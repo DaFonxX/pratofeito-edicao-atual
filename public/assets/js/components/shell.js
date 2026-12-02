@@ -102,10 +102,11 @@ function accountMenu(user) {
 function tabbar() {
   const user = session.user;
   const links = navLinks(user).slice(0, 4);
-  if (!user) links.push(['/entrar', 'nav.signIn', 'user']);
-  else if (user.role === 'buyer') links.push(['/conta', 'nav.account', 'user']);
-  else if (user.role === 'admin') links.splice(3, 1, ['/conta', 'nav.account', 'user']);
-  return html`${links.slice(0, 5).map(([href, key, ic]) => html`<a href="${href}" ${isCurrent(href) ? html`aria-current="page"` : ''}>${icon(ic)}<span>${t(key)}</span></a>`)}`;
+  if (!user) links.push(['/entrar', 'mobile.profile', 'user']);
+  else if (user.role === 'buyer') links.push(['/conta', 'mobile.profile', 'user']);
+  else if (user.role === 'admin') links.splice(3, 1, ['/conta', 'mobile.profile', 'user']);
+  const shortLabel = { 'nav.orders': 'nav.storeOrders' };
+  return html`${links.slice(0, 5).map(([href, key, ic]) => html`<a href="${href}" ${isCurrent(href) ? html`aria-current="page"` : ''}><span class="tab-icon">${icon(ic)}</span><span>${t(shortLabel[key] ?? key)}</span></a>`)}`;
 }
 
 function footer() {

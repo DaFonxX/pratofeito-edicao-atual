@@ -5,7 +5,7 @@
     var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#141b2e' : '#ffffff');
+    if (meta) meta.setAttribute('content', dark ? '#16224a' : '#2348c9');
 
     var lang = localStorage.getItem('pf.lang');
     if (lang !== 'pt-BR' && lang !== 'en' && lang !== 'es') {

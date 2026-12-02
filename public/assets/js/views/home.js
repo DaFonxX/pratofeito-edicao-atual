@@ -26,12 +26,77 @@ function rail(offers, emptyText) {
   return html`<div class="rail">${offers.map((o) => offerCard(o))}</div>`;
 }
 
+function storeRow(s) {
+  const delivery = !s.delivery ? t('mobile.pickupOnly')
+    : s.deliveryFeeCents ? t('mobile.deliveryFrom', { fee: money(s.deliveryFeeCents) }) : t('mobile.freeDelivery');
+  return html`<li><a class="m-store-row ${s.activeOffers ? '' : 'is-empty'}" href="/loja/${encodeURIComponent(s.id)}">
+    <span class="m-store-logo" aria-hidden="true">${s.emoji}</span>
+    <span class="m-store-info">
+      <strong>${s.name}</strong>
+      <span class="m-store-line">
+        ${s.rating ? html`<span class="m-rating">${icon('star')}${number(s.rating, 1)}</span>` : ''}
+        <span>${t(`storeTypes.${s.type}`)}</span>
+        <span>${s.neighborhood}</span>
+      </span>
+      <span class="m-store-line">
+        <span>${icon('clock')}${s.opensAt}–${s.closesAt}</span>
+        <span class="${s.delivery && !s.deliveryFeeCents ? 'text-couve' : ''}">${delivery}</span>
+      </span>
+    </span>
+    <span class="m-store-count ${s.activeOffers ? '' : 'is-zero'}">${t('stores.offers', { count: s.activeOffers })}</span>
+  </a></li>`;
+}
+
 const railSkeleton = () => html`<div class="rail">${Array.from({ length: 4 }, () => html`<div class="skeleton skeleton-card"></div>`)}</div>`;
 
 export default async function home({ root }) {
   const user = session.user;
   render(root, html`
-    <section class="hero">
+    <section class="m-top m-only">
+      <h1 class="visually-hidden">${t('home.title')}</h1>
+      <div class="m-location">
+        ${icon('pin')}
+        <span><small>${t('mobile.pickupNear')}</small><strong data-slot="city">${user?.neighborhood || user?.city || '…'}</strong></span>
+      </div>
+      <form class="m-search" role="search" data-form="hero-search">
+        <label class="visually-hidden" for="m-q">${t('search.label')}</label>
+        ${icon('search')}<input id="m-q" name="q" type="search" placeholder="${t('home.searchPlaceholder')}" maxlength="60" autocomplete="off" enterkeyhint="search">
+      </form>
+    </section>
+
+    <div class="m-only m-home">
+      <nav class="m-cats" aria-label="${t('home.categoriesTitle')}">
+        ${CATEGORIES.map((c) => html`<a class="m-cat" href="/explorar?category=${c}">
+          <span class="m-cat-icon" aria-hidden="true">${CATEGORY_EMOJI[c]}</span>
+          <span>${t(`categories.${c}`)}</span>
+        </a>`)}
+      </nav>
+
+      <div class="m-banners">
+        <a class="m-banner m-banner-free" href="/explorar?price=free">
+          <strong>${t('mobile.bannerFree')}</strong>
+          <span data-slot="free-count">${t('mobile.bannerFreeText', { count: 0 })}</span>
+          <span class="m-banner-art" aria-hidden="true">🎁</span>
+        </a>
+        <a class="m-banner m-banner-cheap" href="/explorar?price=upto10&sort=price">
+          <strong>${t('mobile.bannerCheap')}</strong>
+          <span>${t('mobile.bannerCheapText')}</span>
+          <span class="m-banner-art" aria-hidden="true">🍱</span>
+        </a>
+        <a class="m-banner m-banner-today" href="/explorar?expiring=today&sort=discount">
+          <strong>${t('mobile.bannerToday')}</strong>
+          <span>${t('mobile.bannerTodayText')}</span>
+          <span class="m-banner-art" aria-hidden="true">⏰</span>
+        </a>
+      </div>
+
+      <section aria-labelledby="m-stores-title">
+        <div class="m-head"><h2 id="m-stores-title">${t('mobile.storesTitle')}</h2><a href="/lojas">${t('common.seeAll')}</a></div>
+        <div class="m-store-chips" data-slot="m-stores">${Array.from({ length: 5 }, () => html`<span class="m-store-chip"><span class="skeleton m-chip-skeleton"></span></span>`)}</div>
+      </section>
+    </div>
+
+    <section class="hero d-only">
       <div class="container hero-grid">
         <div class="hero-copy">
           <h1>${t('home.title')}</h1>
@@ -54,7 +119,7 @@ export default async function home({ root }) {
     </section>
 
     <div class="container">
-      <section class="section" aria-labelledby="cat-title">
+      <section class="section d-only" aria-labelledby="cat-title">
         <div class="section-head"><h2 id="cat-title">${t('home.categoriesTitle')}</h2></div>
         <div class="category-row" data-slot="categories">
           ${CATEGORIES.map((c) => html`<a class="category" href="/explorar?category=${c}">
@@ -81,7 +146,12 @@ export default async function home({ root }) {
         <div data-slot="free">${railSkeleton()}</div>
       </section>
 
-      <section class="section how" aria-labelledby="how-title">
+      <section class="section m-only" aria-labelledby="m-all-stores">
+        <div class="section-head"><h2 id="m-all-stores">${t('mobile.allStores')}</h2></div>
+        <ul class="m-store-list" data-slot="m-store-list">${Array.from({ length: 3 }, () => html`<li class="skeleton m-row-skeleton"></li>`)}</ul>
+      </section>
+
+      <section class="section how d-only" aria-labelledby="how-title">
         <h2 id="how-title">${t('home.howTitle')}</h2>
         <ol class="steps">
           <li><span class="step-n" aria-hidden="true">1</span><h3>${t('how.step1Title')}</h3><p>${t('how.step1Text')}</p></li>
@@ -95,7 +165,7 @@ export default async function home({ root }) {
           <h2 id="impact-title">${t('home.impactTitle')}</h2>
           <div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div>
         </div>
-        <div class="business-cta">
+        <div class="business-cta d-only">
           <span class="business-emoji" aria-hidden="true">🥖🍱🥬</span>
           <h2>${t('home.businessTitle')}</h2>
           <p>${t('home.businessText')}</p>
@@ -115,12 +185,21 @@ export default async function home({ root }) {
   const slot = (name) => root.querySelector(`[data-slot="${name}"]`);
 
   try {
-    const [all, today, free, impact] = await Promise.all([
+    const [all, today, free, impact, stores] = await Promise.all([
       get('/offers?sort=discount&pageSize=12'),
       get('/offers?expiring=today&price=paid&sort=discount&pageSize=10'),
       get('/offers?price=free&sort=expiring&pageSize=10'),
       get('/impact'),
+      get('/stores'),
     ]);
+
+    if (!user?.neighborhood && !user?.city) slot('city').textContent = stores[0]?.city ?? '';
+    slot('free-count').textContent = t('mobile.bannerFreeText', { count: impact.liveFreeOffers });
+    render(slot('m-stores'), html`${stores.map((s) => html`<a class="m-store-chip" href="/loja/${encodeURIComponent(s.id)}">
+      <span class="m-store-logo" aria-hidden="true">${s.emoji}</span>
+      <span class="m-store-name">${s.name}</span>
+    </a>`)}`);
+    render(slot('m-store-list'), html`${stores.map((s) => storeRow(s))}`);
 
     const counts = all.counts;
     for (const el of root.querySelectorAll('[data-count]')) {

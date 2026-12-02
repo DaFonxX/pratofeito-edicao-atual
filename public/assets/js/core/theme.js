@@ -11,7 +11,7 @@ function apply() {
   const pref = getThemePreference();
   const theme = pref === 'system' ? (media.matches ? 'dark' : 'light') : pref;
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#141b2e' : '#ffffff');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#16224a' : '#2348c9');
   for (const fn of listeners) fn(theme, pref);
 }
 

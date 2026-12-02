@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PratoFeito</title>
   <meta name="description" content="Comida boa que sobrou hoje em padarias, restaurantes e mercados do seu bairro, por menos ou de graça.">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#2348c9">
   <meta name="color-scheme" content="light dark">
   <meta name="application-name" content="PratoFeito">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="PratoFeito">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="format-detection" content="telephone=no">
   <meta property="og:title" content="PratoFeito">
   <meta property="og:description" content="Comida boa que sobrou hoje, por menos ou de graça.">
@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/components.css">
   <link rel="stylesheet" href="/assets/css/pages.css">
+  <link rel="stylesheet" href="/assets/css/app.css">
   <link rel="stylesheet" href="/assets/css/print.css" media="print">
   <link rel="modulepreload" href="/assets/js/app.js">
   <script type="module" src="/assets/js/app.js"></script>
@@ -91,6 +92,11 @@
   <div class="route-progress" id="route-progress" aria-hidden="true"></div>
   <header class="site-header" id="app-header"></header>
   <main id="main" tabindex="-1">
+    <div class="boot-splash" aria-hidden="true">
+      <svg class="boot-plate" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#2348c9"/><circle cx="32" cy="32" r="21" fill="#ffffff"/><circle cx="32" cy="32" r="15" fill="#e5ebff"/><rect x="38" y="40" width="16" height="10" rx="2" fill="#ffd43b" transform="rotate(-18 46 45)"/></svg>
+      <p class="boot-name">PratoFeito</p>
+      <span class="boot-bar"></span>
+    </div>
     <div class="container page">
       <noscript>
         <div class="notice notice-ambar">O PratoFeito precisa de JavaScript ligado para funcionar. / PratoFeito needs JavaScript enabled.</div>
