@@ -202,3 +202,59 @@ test('contas de demonstração compartilhadas não podem ser sequestradas', asyn
   const again = srv.client();
   await again.login('cliente@demo.com');
 });
+
+test('app Android: CORS só para a origem do app e login por token sem cookie', async () => {
+  const pre = await fetch(srv.base + '/api/auth/login', {
+    method: 'OPTIONS',
+    headers: { origin: 'https://localhost', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,x-pf-client' },
+  });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), 'https://localhost');
+  assert.match(pre.headers.get('access-control-allow-headers'), /X-PF-Client/);
+  assert.equal(pre.headers.get('access-control-allow-credentials'), null);
+
+  const evil = await fetch(srv.base + '/api/auth/login', {
+    method: 'OPTIONS',
+    headers: { origin: 'https://site-malicioso.example', 'access-control-request-method': 'POST' },
+  });
+  assert.equal(evil.status, 403);
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+
+  const app = { origin: 'https://localhost', 'x-pf-client': 'app', 'content-type': 'application/json' };
+  const login = await fetch(srv.base + '/api/auth/login', {
+    method: 'POST', headers: app, body: JSON.stringify({ email: 'cliente@demo.com', password: 'Prato#2026' }),
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.headers.get('access-control-allow-origin'), 'https://localhost');
+  assert.ok(!login.headers.getSetCookie().some((c) => /pf_session/.test(c)));
+  const { data } = await login.json();
+  assert.match(data.token, /^[A-Za-z0-9_-]{43}$/);
+
+  const auth = { ...app, authorization: `Bearer ${data.token}` };
+  const me = await fetch(srv.base + '/api/account', { headers: auth });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).data.user.email, 'cliente@demo.com');
+
+  const noHeader = await fetch(srv.base + '/api/account', { headers: { authorization: `Bearer ${data.token}` } });
+  assert.equal(noHeader.status, 401);
+  const forged = await fetch(srv.base + '/api/account', { headers: { ...app, authorization: `Bearer ${'x'.repeat(43)}` } });
+  assert.equal(forged.status, 401);
+
+  const csv = await fetch(srv.base + '/api/account/export', { headers: auth });
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('access-control-expose-headers'), /Content-Disposition/);
+
+  const out = await fetch(srv.base + '/api/auth/logout', { method: 'POST', headers: auth, body: '{}' });
+  assert.equal(out.status, 200);
+  const after = await fetch(srv.base + '/api/account', { headers: auth });
+  assert.equal(after.status, 401);
+});
+
+test('modo app não aceita cookie de sessão (sem brecha de CSRF)', async () => {
+  const c = srv.client();
+  await c.login('cliente@demo.com');
+  const res = await fetch(srv.base + '/api/account', {
+    headers: { cookie: c.cookieHeader(), 'x-pf-client': 'app', origin: 'https://localhost' },
+  });
+  assert.equal(res.status, 401);
+});

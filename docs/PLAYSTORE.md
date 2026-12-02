@@ -1,5 +1,7 @@
 # Como colocar o PratoFeito na Google Play
 
+> **Novo:** existe um app Android independente do Chrome, feito com Capacitor. Veja [APP-ANDROID.md](APP-ANDROID.md). Este guia descreve o pacote TWA, que abre o site dentro do Chrome.
+
 O app da Play Store é o próprio site, aberto em tela cheia num pacote Android (TWA, Trusted Web Activity). Toda atualização publicada no site aparece no app na hora, sem enviar versão nova para a loja.
 
 ## Custos

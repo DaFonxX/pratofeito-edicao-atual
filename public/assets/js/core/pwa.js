@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { toast } from './ui.js';
+import { isNative } from './native.js';
 
 let deferredPrompt = null;
 const listeners = new Set();
@@ -9,7 +10,7 @@ export const onInstallChange = (fn) => { listeners.add(fn); return () => listene
 export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-export const canInstall = () => !!deferredPrompt || (isIos() && !isStandalone());
+export const canInstall = () => !isNative() && (!!deferredPrompt || (isIos() && !isStandalone()));
 
 export async function promptInstall() {
   if (!deferredPrompt) {
@@ -37,7 +38,7 @@ export function initPwa() {
   window.addEventListener('offline', () => toast(t('pwa.offline'), { type: 'info', duration: 6000 }));
   window.addEventListener('online', () => toast(t('pwa.online')));
 
-  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  if (isNative() || !('serviceWorker' in navigator) || !window.isSecureContext) return;
   const register = async () => {
     try {
       const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });

@@ -32,9 +32,33 @@ function assetLinks() {
 export function createApp({ router, services, staticFiles }) {
   async function handleApi(req, res, url, requestId) {
     res.setHeader('Cache-Control', 'no-store');
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const fromApp = origin !== '' && config.appOrigins.includes(origin);
+    res.setHeader('Vary', 'Origin');
+    if (fromApp) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Retry-After');
+    }
+    if (req.method === 'OPTIONS') {
+      if (fromApp) {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE');
+        res.setHeader('Access-Control-Allow-Headers', 'Accept, Authorization, Content-Type, X-PF-Client');
+        res.setHeader('Access-Control-Max-Age', '600');
+        res.writeHead(204);
+      } else {
+        res.writeHead(403);
+      }
+      res.end();
+      return null;
+    }
+    const tokenClient = req.headers['x-pf-client'] === 'app';
+    const authz = String(req.headers.authorization ?? '');
+    const bearer = tokenClient && /^Bearer [A-Za-z0-9_-]{40,60}$/.test(authz) ? authz.slice(7) : '';
     const ip = clientIp(req);
     const cookiesOut = [];
     const ctx = {
+      tokenClient,
+      issuedToken: '',
       req, res, url, requestId, ip,
       ipAnon: anonymizeIp(ip),
       query: url.searchParams,
@@ -49,11 +73,13 @@ export function createApp({ router, services, staticFiles }) {
       csrfToken() { return csrfTokenFor(ctx.csrfCookie, ctx.sessionId); },
       startSession(session) {
         ctx.sessionId = session.id;
+        if (tokenClient) { ctx.issuedToken = session.token; return; }
         ctx.setCookie(cookieNames.session, session.token, { maxAge: config.sessionDays * 86400, httpOnly: true, sameSite: 'Lax' });
       },
       endSession() {
         ctx.sessionId = '';
-        ctx.setCookie(cookieNames.session, '', { maxAge: 0 });
+        ctx.issuedToken = '';
+        if (!tokenClient) ctx.setCookie(cookieNames.session, '', { maxAge: 0 });
       },
       download(content, filename, type) {
         ctx.handled = true;
@@ -84,26 +110,37 @@ export function createApp({ router, services, staticFiles }) {
       const { route, params } = match;
       ctx.params = params;
 
-      const cookies = parseCookies(req.headers.cookie);
-      ctx.csrfCookie = cookies[cookieNames.csrf];
-      if (!ctx.csrfCookie || !CSRF_COOKIE_RE.test(ctx.csrfCookie)) {
-        ctx.csrfCookie = randomBytes(32).toString('base64url');
-        ctx.setCookie(cookieNames.csrf, ctx.csrfCookie, { maxAge: 400 * 86400, httpOnly: true, sameSite: 'Lax' });
-      }
+      if (tokenClient) {
+        ctx.csrfCookie = 'app';
+        if (bearer) {
+          const resolved = await services.sessions.resolve(bearer);
+          if (resolved) {
+            ctx.user = resolved.user;
+            ctx.sessionId = resolved.sessionId;
+          }
+        }
+      } else {
+        const cookies = parseCookies(req.headers.cookie);
+        ctx.csrfCookie = cookies[cookieNames.csrf];
+        if (!ctx.csrfCookie || !CSRF_COOKIE_RE.test(ctx.csrfCookie)) {
+          ctx.csrfCookie = randomBytes(32).toString('base64url');
+          ctx.setCookie(cookieNames.csrf, ctx.csrfCookie, { maxAge: 400 * 86400, httpOnly: true, sameSite: 'Lax' });
+        }
 
-      const sessionToken = cookies[cookieNames.session];
-      if (sessionToken) {
-        const resolved = await services.sessions.resolve(sessionToken);
-        if (resolved) {
-          ctx.user = resolved.user;
-          ctx.sessionId = resolved.sessionId;
-        } else {
-          ctx.setCookie(cookieNames.session, '', { maxAge: 0 });
+        const sessionToken = cookies[cookieNames.session];
+        if (sessionToken) {
+          const resolved = await services.sessions.resolve(sessionToken);
+          if (resolved) {
+            ctx.user = resolved.user;
+            ctx.sessionId = resolved.sessionId;
+          } else {
+            ctx.setCookie(cookieNames.session, '', { maxAge: 0 });
+          }
         }
       }
 
       const unsafe = !SAFE_METHODS.has(req.method);
-      if (unsafe) {
+      if (unsafe && !tokenClient) {
         if (!sameOrigin(req)) {
           services.audit.record('security.origin_blocked', { userId: ctx.user?.id, ip: ctx.ipAnon, details: { path: url.pathname } });
           throw forbidden('CSRF_FAILED');
@@ -143,7 +180,8 @@ export function createApp({ router, services, staticFiles }) {
       if (ctx.handled) { status = 200; return; }
       status = ctx.status;
       if (cookiesOut.length) res.setHeader('Set-Cookie', cookiesOut);
-      sendJson(res, status, { data: result ?? null });
+      const data = ctx.issuedToken && result && typeof result === 'object' ? { ...result, token: ctx.issuedToken } : result;
+      sendJson(res, status, { data: data ?? null });
     } catch (err) {
       if (err instanceof HttpError) {
         status = err.status;

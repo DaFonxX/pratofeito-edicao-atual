@@ -7,3 +7,6 @@ docs
 pratofeito
 *.log
 .env
+android
+www
+*.apk
