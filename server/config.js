@@ -62,7 +62,7 @@ export const config = Object.freeze({
   androidPackage: /^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(env.ANDROID_PACKAGE ?? '') ? env.ANDROID_PACKAGE : null,
   androidCertFingerprints: String(env.ANDROID_CERT_SHA256 ?? '').split(/[\s,]+/)
     .map((s) => s.trim().toUpperCase()).filter((s) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(s)),
-  appOrigins: String(env.APP_ORIGINS ?? 'https://localhost,capacitor://localhost').split(/[\s,]+/)
+  appOrigins: String(env.APP_ORIGINS ?? 'https://localhost,capacitor://localhost,app://pratofeito').split(/[\s,]+/)
     .map((s) => s.trim().replace(/\/$/, '')).filter((s) => /^[a-z][a-z0-9+.-]*:\/\/[^/\s]+$/i.test(s)),
   cookieSecure: flag(env.COOKIE_SECURE, isProd),
   trustProxy: flag(env.TRUST_PROXY, false),

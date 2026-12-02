@@ -1,7 +1,8 @@
 const TOKEN_KEY = 'pf.appToken';
 
 const capacitor = () => window.Capacitor;
-export const isNative = () => !!capacitor()?.isNativePlatform?.();
+export const isDesktop = () => window.pratofeitoDesktop?.isDesktop === true;
+export const isNative = () => !!capacitor()?.isNativePlatform?.() || isDesktop();
 export const plugin = (name) => capacitor()?.Plugins?.[name] ?? null;
 
 export function getToken() {
@@ -38,6 +39,18 @@ export async function downloadInApp(url, fetchFile) {
   const res = await fetchFile(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const name = filenameFrom(res, 'pratofeito.txt');
+  if (isDesktop()) {
+    const href = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    a.hidden = true;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    return;
+  }
   const data = await toBase64(await res.blob());
   const fs = plugin('Filesystem');
   const share = plugin('Share');

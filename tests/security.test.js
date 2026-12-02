@@ -204,6 +204,10 @@ test('contas de demonstração compartilhadas não podem ser sequestradas', asyn
 });
 
 test('app Android: CORS só para a origem do app e login por token sem cookie', async () => {
+  for (const appOrigin of ['https://localhost', 'app://pratofeito']) {
+    const r = await fetch(srv.base + '/api/offers', { headers: { origin: appOrigin } });
+    assert.equal(r.headers.get('access-control-allow-origin'), appOrigin);
+  }
   const pre = await fetch(srv.base + '/api/auth/login', {
     method: 'OPTIONS',
     headers: { origin: 'https://localhost', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,x-pf-client' },
