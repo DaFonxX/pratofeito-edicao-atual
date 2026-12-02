@@ -10,3 +10,5 @@ pratofeito
 android
 www
 *.apk
+desktop
+dist-desktop

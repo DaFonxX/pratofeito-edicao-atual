@@ -17,7 +17,9 @@
     "icons": "node scripts/generate-icons.js",
     "app:build": "node scripts/build-app.js && cap sync android",
     "app:open": "cap open android",
-    "app:apk": "node scripts/apk.js"
+    "app:apk": "node scripts/apk.js",
+    "desktop:run": "node scripts/desktop.js run",
+    "desktop:exe": "node scripts/desktop.js dist"
   },
   "keywords": [
     "desperdicio-de-alimentos",
@@ -37,9 +39,14 @@
     "@capacitor/core": "^9.0.0",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/share": "^9.0.2",
-    "@capacitor/status-bar": "^9.0.2"
+    "@capacitor/status-bar": "^9.0.2",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
   },
   "overrides": {
     "tar": "^8.0.5"
+  },
+  "allowScripts": {
+    "electron-winstaller": false
   }
 }

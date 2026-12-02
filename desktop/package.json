@@ -1,0 +1,9 @@
+{
+  "name": "pratofeito-desktop",
+  "productName": "PratoFeito",
+  "version": "2.0.0",
+  "description": "PratoFeito: comida boa que sobrou hoje, por menos ou de graça.",
+  "author": "PratoFeito",
+  "license": "MIT",
+  "main": "main.cjs"
+}

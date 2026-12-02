@@ -1,0 +1,51 @@
+{
+  "appId": "br.com.pratofeito.desktop",
+  "productName": "PratoFeito",
+  "copyright": "PratoFeito",
+  "electronVersion": "45.5.0",
+  "directories": {
+    "app": "desktop",
+    "output": "dist-desktop",
+    "buildResources": "desktop/build"
+  },
+  "files": [
+    "main.cjs",
+    "preload.cjs",
+    "package.json",
+    "icon.png",
+    "www/**/*"
+  ],
+  "asar": true,
+  "win": {
+    "target": [
+      {
+        "target": "zip",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "desktop/icon.png",
+    "executableName": "PratoFeito",
+    "artifactName": "PratoFeito-Windows-${version}.zip"
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "PratoFeito",
+    "uninstallDisplayName": "PratoFeito",
+    "artifactName": "PratoFeito-Setup-${version}.exe",
+    "deleteAppDataOnUninstall": true
+  },
+  "electronFuses": {
+    "runAsNode": false,
+    "enableCookieEncryption": true,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "onlyLoadAppFromAsar": true,
+    "grantFileProtocolExtraPrivileges": false
+  }
+}
