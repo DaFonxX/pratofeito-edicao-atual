@@ -12,7 +12,7 @@ const run = (command, cwd) => {
 };
 
 if (!process.env.JAVA_HOME && windows) {
-  const studioJbr = 'C:\Program Files\Android\Android Studio\jbr';
+  const studioJbr = path.join('C:', 'Program Files', 'Android', 'Android Studio', 'jbr');
   if (existsSync(studioJbr)) process.env.JAVA_HOME = studioJbr;
 }
 if (!process.env.ANDROID_HOME && !process.env.ANDROID_SDK_ROOT && process.env.LOCALAPPDATA) {
